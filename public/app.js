@@ -62,6 +62,7 @@ let projectWorkspaces = [];
 let projectBoards = [];
 let projectBoard = null;
 let taskCalendarDate = getGuildCalendarStart();
+let archivedTasksView = false;
 let activityCalendarDate = getGuildCalendarStart();
 let activityCalendarSelectedDate = getGuildDateString();
 let activityCalendarView = 'month';
@@ -481,12 +482,20 @@ async function loadProjectWorkspaceOptions() {
 
 function updateTaskWorkspaceOptions() {
     const select = document.getElementById('task-workspace-create');
-    if (!select) return;
-    const selected = select.value;
-    select.innerHTML = '<option value="">No workspace</option>' + projectWorkspaces.map((workspace) =>
+    if (select) {
+        const selected = select.value;
+        select.innerHTML = '<option value="">No workspace</option>' + projectWorkspaces.map((workspace) =>
+            `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
+        ).join('');
+        if (projectWorkspaces.some((workspace) => String(workspace.id) === selected)) select.value = selected;
+    }
+    const filter = document.getElementById('task-workspace-filter');
+    if (!filter) return;
+    const selectedFilter = filter.value;
+    filter.innerHTML = '<option value="">All workspaces</option>' + projectWorkspaces.map((workspace) =>
         `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
     ).join('');
-    if (projectWorkspaces.some((workspace) => String(workspace.id) === selected)) select.value = selected;
+    if (projectWorkspaces.some((workspace) => String(workspace.id) === selectedFilter)) filter.value = selectedFilter;
 }
 
 function renderTaskEventOptions() {
@@ -531,15 +540,78 @@ async function loadEventTasks() {
     const eventId = document.getElementById('task-event-select').value;
     const container = document.getElementById('event-task-list');
     try {
-        eventTasks = await api(eventId ? `/api/tasks?event_id=${encodeURIComponent(eventId)}` : '/api/tasks');
+        const params = new URLSearchParams({ archived: String(archivedTasksView) });
+        if (eventId) params.set('event_id', eventId);
+        const workspaceId = document.getElementById('task-workspace-filter').value;
+        if (workspaceId) params.set('workspace_id', workspaceId);
+        eventTasks = await api(`/api/tasks?${params.toString()}`);
+        const archiveButton = document.getElementById('task-toggle-archived');
+        archiveButton.textContent = archivedTasksView ? 'View active tasks' : 'View archived';
+        archiveButton.setAttribute('aria-pressed', String(archivedTasksView));
         renderEventTasks();
+        void loadTaskAuditLog();
     } catch (error) {
         container.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
     }
 }
 
+function promptTaskChangeReason(action) {
+    const entered = window.prompt(`Why are you ${action}?`);
+    if (entered === null) return null;
+    const reason = entered.trim();
+    if (!reason || reason.length > 500) {
+        showToast('Enter a reason of 1 to 500 characters.', true);
+        return null;
+    }
+    return reason;
+}
+
+function formatTaskAuditChanges(entry) {
+    let changes;
+    try {
+        changes = JSON.parse(entry.changes_json || '[]');
+    } catch {
+        return escapeHtml(entry.changes_json || '');
+    }
+    return changes.map((change) => {
+        const formatValue = (value) => Array.isArray(value)
+            ? value.join(', ') || '—'
+            : value === null || value === '' ? '—' : String(value);
+        return `${escapeHtml(change.field)}: ${escapeHtml(formatValue(change.before))} → ${escapeHtml(formatValue(change.after))}`;
+    }).join('<br>');
+}
+
+async function loadTaskAuditLog() {
+    const tbody = document.getElementById('task-audit-body');
+    try {
+        const logs = await api('/api/task-audit');
+        tbody.innerHTML = logs.length ? logs.map((entry) => {
+            const timestamp = parseServerTimestamp(entry.created_at);
+            const time = timestamp && !Number.isNaN(timestamp.valueOf()) ? timestamp.toLocaleString() : entry.created_at;
+            let action = { updated: 'Updated', resolved: 'Resolved', deleted: 'Deleted' }[entry.action] || entry.action;
+            if (entry.action === 'updated') {
+                try {
+                    const archivedChange = JSON.parse(entry.changes_json || '[]').find((change) => change.field === 'archived');
+                    if (archivedChange) action = archivedChange.after ? 'Archived' : 'Restored';
+                } catch {
+                    action = 'Updated';
+                }
+            }
+            return `<tr><td>${escapeHtml(String(time || ''))}</td><td><strong>${escapeHtml(entry.task_title)}</strong><small class="table-subtext">Task #${Number(entry.task_id)}</small></td>
+                <td>${escapeHtml(action)}</td><td>${escapeHtml(entry.actor_name)}<small class="table-subtext">${escapeHtml(entry.actor_id)} · ${escapeHtml(entry.actor_role)}</small></td>
+                <td>${escapeHtml(entry.reason)}</td><td class="task-audit-changes">${formatTaskAuditChanges(entry)}</td></tr>`;
+        }).join('') : '<tr><td class="empty-cell" colspan="6">No task changes have been recorded.</td></tr>';
+    } catch (error) {
+        tbody.innerHTML = `<tr><td class="empty-cell" colspan="6">${escapeHtml(error.message)}</td></tr>`;
+    }
+}
+
 function renderEventTasks() {
     const container = document.getElementById('event-task-list');
+    const collapsedGroups = new Set(Array.from(
+        container.querySelectorAll('.task-event-group:not([open])'),
+        (group) => group.dataset.groupKey
+    ));
     const expandedTaskIds = new Set(Array.from(
         container.querySelectorAll('.task-details[open]'),
         (details) => details.closest('[data-task-card]')?.dataset.taskCard
@@ -592,10 +664,11 @@ function renderEventTasks() {
         : 0;
     const taskGroups = new Map();
     for (const task of eventTasks) {
-        const key = `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}`;
+        const key = `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}:${task.committee}`;
         if (!taskGroups.has(key)) {
             taskGroups.set(key, {
-                name: `${task.workspace_name ? `${task.workspace_name} · ` : ''}${task.event_name || 'General tasks (not linked to an event)'}`,
+                name: task.committee,
+                context: `${task.workspace_name || 'No workspace'} · ${task.event_name || 'General tasks'}`,
                 tasks: []
             });
         }
@@ -603,7 +676,7 @@ function renderEventTasks() {
     }
     const laneMarkup = Array.from(taskGroups, ([key, group]) => {
         const groupVisibleTasks = visibleTasks.filter((task) =>
-            `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}` === key
+            `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}:${task.committee}` === key
         );
         const groupLanes = lanes.map((lane) => {
         const tasks = groupVisibleTasks.filter((task) => statusForTask(task) === lane.status);
@@ -620,6 +693,10 @@ function renderEventTasks() {
             const completedSubtasks = subtasks.filter((subtask) => subtask.completed === true || Number(subtask.completed) === 1).length;
             const progress = status === 'Complete' ? 100 : Math.max(0, Math.min(100, Number(task.progress || 0)));
             const isOverdue = task.deadline && task.deadline < getGuildDateString() && status !== 'Complete';
+            const lastUpdated = parseServerTimestamp(task.progress_updated_at || task.updated_at);
+            const lastUpdatedText = lastUpdated && !Number.isNaN(lastUpdated.valueOf())
+                ? lastUpdated.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+                : '—';
             const detailCount = `${completedSubtasks}/${subtasks.length} steps · ${comments.length} comments · ${attachments.length + (task.link_url ? 1 : 0)} files`;
             const assigneeDisplay = taskMembers.filter((member) => taskAssigneeIds.includes(member.custom_id));
 
@@ -634,6 +711,7 @@ function renderEventTasks() {
                 <div class="task-card-progress"><div><span>Progress</span><strong>${progress}%</strong></div><progress max="100" value="${progress}" aria-label="Task progress ${progress}%"></progress></div>
                 <div class="task-card-meta">
                     <span class="task-card-deadline${isOverdue ? ' overdue' : ''}">${task.deadline ? `${isOverdue ? 'Overdue · ' : 'Due '}${escapeHtml(formatGuildDate(task.deadline))}` : 'No deadline'}</span>
+                    <span class="task-card-updated">Progress updated by ${escapeHtml(task.progress_updated_by || task.created_by || '—')} · ${escapeHtml(lastUpdatedText)}</span>
                     <span class="task-card-assignees" aria-label="${assigneeDisplay.length ? 'Assigned to ' + assigneeDisplay.map((member) => member.name).join(', ') : 'Unassigned'}">
                         ${assigneeDisplay.length ? assigneeDisplay.slice(0, 3).map((member) => `<span class="task-assignee-avatar" title="${escapeHtml(member.name)}">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>`).join('') : '<span class="task-unassigned">Unassigned</span>'}
                         ${assigneeDisplay.length > 3 ? `<span class="task-assignee-extra">+${assigneeDisplay.length - 3}</span>` : ''}
@@ -665,7 +743,7 @@ function renderEventTasks() {
                         <section class="task-edit-section"><h4>Edit task</h4>
                             <form class="task-edit-form" data-task-edit="${taskId}">
                                 <label>TASK TITLE<input class="field" name="title" maxlength="160" required value="${escapeHtml(task.title)}"></label>
-                                <label>COMMITTEE<input class="field" name="committee" maxlength="100" required value="${escapeHtml(task.committee)}"></label>
+                                <label>COMMITTEE<input class="field" name="committee" maxlength="100" required value="${escapeHtml(task.committee)}"${['executive', 'admin'].includes(currentView) ? '' : ' disabled'}></label>
                                 <label>WORKSPACE<select class="field" name="workspace_id"><option value="">No workspace</option>${projectWorkspaces.map((workspace) =>
                                     `<option value="${Number(workspace.id)}"${String(task.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
                                 ).join('')}</select></label>
@@ -673,6 +751,7 @@ function renderEventTasks() {
                                 <label class="task-edit-wide">DETAILS<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
                                 <label class="task-edit-wide">LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
                                 <button class="button button-secondary" type="submit">Save task details</button>
+                                <button class="button button-secondary" type="button" data-toggle-task-archive="${taskId}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore task' : 'Archive task'}</button>
                                 <button class="button button-delete task-delete-button" type="button" data-delete-task="${taskId}">Delete task</button>
                             </form>
                         </section>
@@ -715,24 +794,40 @@ function renderEventTasks() {
             <div class="task-lane-cards">${cards || `<p class="task-lane-empty">${eventTasks.length ? 'No tasks in this lane.' : 'Add a task to get started.'}</p>`}</div>
         </section>`;
         }).join('');
-        return `<section class="task-event-group"><h2 class="task-event-group-title">${escapeHtml(group.name)}</h2><div class="task-board">${groupLanes}</div></section>`;
+        const completedCount = groupVisibleTasks.filter((task) => statusForTask(task) === 'Complete').length;
+        const groupProgress = groupVisibleTasks.length ? Math.round(completedCount / groupVisibleTasks.length * 100) : 0;
+        return `<details class="task-event-group" data-group-key="${escapeHtml(key)}"${collapsedGroups.has(key) ? '' : ' open'}>
+            <summary class="task-event-group-title">
+                <span><strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.context)} · ${group.tasks.length} ${group.tasks.length === 1 ? 'task' : 'tasks'}</small></span>
+                <span class="task-team-progress"><progress max="100" value="${groupProgress}" aria-label="${groupProgress}% complete"></progress><small>${groupProgress}%</small></span>
+            </summary>
+            <div class="task-board">${groupLanes}</div>
+        </details>`;
     }).join('');
     container.innerHTML = `<section class="task-board-overview" aria-label="Task progress">
         <div><span>${visibleTasks.length} ${visibleTasks.length === 1 ? 'task' : 'tasks'}${visibleTasks.length !== eventTasks.length ? ` · ${eventTasks.length} total` : ''}</span><strong>${totalProgress}% complete</strong></div>
         <progress max="100" value="${totalProgress}" aria-label="Overall progress ${totalProgress}%"></progress>
     </section>
-    ${visibleTasks.length ? laneMarkup : `<div class="empty-state task-filter-empty">${eventTasks.length ? 'No tasks match the selected filters.' : 'No tasks in this workspace yet. Add a task above.'}</div>`}`;
+    ${visibleTasks.length ? laneMarkup : `<div class="empty-state task-filter-empty">${eventTasks.length ? 'No tasks match the selected filters.' : archivedTasksView ? 'No archived tasks yet.' : 'No tasks in this workspace yet. Add a task above.'}</div>`}`;
     document.getElementById('task-list-body').innerHTML = visibleTasks.length ? visibleTasks.map((task) => {
         const assignedNames = members.filter((member) => (task.assignees || []).includes(member.custom_id))
             .map((member) => member.name).join(', ');
         const status = statusForTask(task);
+        const lastUpdated = parseServerTimestamp(task.progress_updated_at || task.updated_at);
+        const lastUpdatedText = lastUpdated && !Number.isNaN(lastUpdated.valueOf())
+            ? lastUpdated.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+            : '—';
         return `<tr><td><strong>${escapeHtml(task.title)}</strong><small>${escapeHtml(task.event_name || 'General task')}</small></td><td>${escapeHtml(task.committee)}</td>
             <td><select class="field task-list-status status-${status.toLowerCase().replace(/\s+/g, '-')}" data-task-list-status="${Number(task.id)}" aria-label="Status for ${escapeHtml(task.title)}">
                 ${[['Not started', 'Not started'], ['Open', 'In progress'], ['Complete', 'Completed']].map(([value, label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
             </select></td><td><span class="task-priority-badge priority-${String(task.priority || 'Medium').toLowerCase()}"><span aria-hidden="true"></span>${escapeHtml(task.priority || 'Medium')}</span></td>
-            <td>${escapeHtml(assignedNames || 'Unassigned')}</td><td>${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : '—'}</td>
-            <td><button class="button task-list-save" type="button" data-task-list-save="${Number(task.id)}">Save</button></td></tr>`;
-    }).join('') : '<tr><td class="empty-cell" colspan="7">No tasks match the selected filters.</td></tr>';
+            <td>${escapeHtml(assignedNames || 'Unassigned')}</td>
+            <td>${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : '—'}</td>
+            <td><strong>${escapeHtml(task.progress_updated_by || task.created_by || '—')}</strong><small>${escapeHtml(lastUpdatedText)}</small></td>
+            <td><button class="button task-list-save" type="button" data-task-list-save="${Number(task.id)}">Save</button>
+                <button class="button button-secondary" type="button" data-toggle-task-archive="${Number(task.id)}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore' : 'Archive'}</button>
+                <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete</button></td></tr>`;
+    }).join('') : '<tr><td class="empty-cell" colspan="8">No tasks match the selected filters.</td></tr>';
     renderTaskCalendar(visibleTasks);
 }
 
@@ -777,9 +872,13 @@ function setTaskView(view) {
     const showCalendar = view === 'calendar';
     const showList = view === 'list';
     document.getElementById('task-calendar-view').classList.toggle('hidden', !showCalendar);
-    document.getElementById('event-task-list').classList.toggle('hidden', showCalendar || showProjects || showList);
+    document.getElementById('task-kanban-view').classList.toggle('hidden', showCalendar || showProjects || showList);
     document.getElementById('task-list-view').classList.toggle('hidden', !showList);
     document.getElementById('project-mode-content').classList.toggle('hidden', !showProjects);
+    if (view === 'board') document.getElementById('task-kanban-view').open = true;
+    if (showCalendar) document.getElementById('task-calendar-view').open = true;
+    if (showList) document.getElementById('task-list-view').open = true;
+    if (showProjects) document.getElementById('project-mode-content').open = true;
     document.querySelector('.task-workspace-toolbar').classList.toggle('hidden', showProjects);
     document.querySelector('.task-quick-filters').classList.toggle('hidden', showProjects);
     document.getElementById('task-filter-toggle').classList.toggle('hidden', showProjects);
@@ -800,23 +899,70 @@ function renderDashboard() {
     const today = getGuildDateString();
     const regularMembers = members.filter((member) => member.role === 'Member');
     const staff = members.filter((member) => member.role !== 'Member');
+    const tierClass = (tier) => {
+        const normalized = String(tier || '').toLowerCase();
+        return normalized === 'vip' ? 'vip' : normalized.includes('plus') ? 'plus' : 'basic';
+    };
+    const visibleMembers = regularMembers.filter((member) => {
+        const search = document.getElementById('dashboard-member-search').value.trim().toLowerCase();
+        return !search || `${member.name} ${member.custom_id || ''} ${member.tier || ''}`.toLowerCase().includes(search);
+    });
     document.getElementById('stat-members').textContent = regularMembers.length;
-    document.getElementById('stat-events').textContent = events.filter((event) => !event.closed_at && event.event_date >= today).length;
+    const upcomingEvents = events.filter((event) => !event.closed_at && event.event_date >= today)
+        .sort((a, b) => String(a.event_date).localeCompare(String(b.event_date)));
+    document.getElementById('stat-events').textContent = upcomingEvents.length;
     document.getElementById('stat-points').textContent = members.reduce((total, member) => total + Number(member.points || 0), 0).toLocaleString();
+    const tierCounts = regularMembers.reduce((counts, member) => {
+        const tier = tierClass(member.tier);
+        counts[tier] += 1;
+        return counts;
+    }, { vip: 0, plus: 0, basic: 0 });
+    document.getElementById('stat-member-breakdown').innerHTML =
+        `<span class="tier-legend tier-vip"><i></i>${tierCounts.vip} VIP</span><span class="tier-legend tier-plus"><i></i>${tierCounts.plus} Plus</span><span class="tier-legend tier-basic"><i></i>${tierCounts.basic} Basic</span>`;
 
     const renderLeaderboard = (rows, tbodyId, emptyText, detail) => {
         const tbody = document.getElementById(tbodyId);
-        const leaderboard = [...rows].sort((a, b) => Number(b.points || 0) - Number(a.points || 0)).slice(0, 10);
+        const isMemberLeaderboard = tbodyId === 'leaderboard-body';
+        const filteredRows = isMemberLeaderboard
+            ? rows.filter((member) => visibleMembers.includes(member))
+            : rows;
+        const leaderboard = [...filteredRows].sort((a, b) => Number(b.points || 0) - Number(a.points || 0)).slice(0, 10);
         tbody.innerHTML = leaderboard.length ? leaderboard.map((member, index) => `
         <tr>
             <td><span class="rank ${index < 3 ? 'rank-highlight' : ''}">#${index + 1}</span></td>
             <td><strong>${escapeHtml(member.name)}</strong><small class="table-subtext">${escapeHtml(member.custom_id || '—')}</small></td>
-            <td><span class="role-pill">${escapeHtml(detail(member))}</span></td>
-            <td class="align-right points-cell">${Number(member.points || 0).toLocaleString()}</td>
+            <td><span class="member-tier-pill tier-${isMemberLeaderboard ? tierClass(detail(member)) : 'staff'}">${escapeHtml(isMemberLeaderboard && detail(member) === 'Regular' ? 'Basic' : detail(member))}</span></td>
+            <td class="align-right points-cell"><strong>${Number(member.points || 0).toLocaleString()}</strong><span class="leaderboard-points-meter"><i style="width:${Math.max(4, Math.round(Number(member.points || 0) / Math.max(1, Number(leaderboard[0].points || 0)) * 100))}%"></i></span></td>
         </tr>`).join('') : `<tr><td colspan="4" class="empty-cell">${emptyText}</td></tr>`;
     };
-    renderLeaderboard(regularMembers, 'leaderboard-body', 'No members registered yet.', (member) => member.tier || 'Regular');
+    renderLeaderboard(regularMembers, 'leaderboard-body', visibleMembers.length ? 'No members registered yet.' : 'No members match this search.', (member) => member.tier || 'Regular');
     renderLeaderboard(staff, 'staff-leaderboard-body', 'No officers registered yet.', (member) => member.role);
+    document.getElementById('dashboard-upcoming-events').innerHTML = upcomingEvents.length
+        ? upcomingEvents.slice(0, 4).map((event) => `<article class="dashboard-event-item">
+            <span class="dashboard-event-status">${event.closed_at ? 'Closed' : 'Check-in open'}</span>
+            <strong>${escapeHtml(event.name)}</strong>
+            <span>${escapeHtml(event.event_date)}${event.points ? ` · ${Number(event.points)} pts` : ''}</span>
+        </article>`).join('')
+        : '<p class="empty-cell">No upcoming events.</p>';
+    const recentAwards = [...attendance.map((item) => ({
+        member_name: item.member_name || 'Guild member',
+        description: item.event_name || 'Event attendance',
+        points: Number(item.points_awarded || 0),
+        timestamp: item.timestamp
+    })), ...pointAdjustments.filter((item) => Number(item.delta) > 0).map((item) => ({
+        member_name: item.member_name || 'Guild member',
+        description: item.reason || 'Points adjustment',
+        points: Number(item.delta),
+        timestamp: item.created_at
+    }))].sort((a, b) =>
+        (parseServerTimestamp(b.timestamp)?.valueOf() || 0) - (parseServerTimestamp(a.timestamp)?.valueOf() || 0)
+    ).slice(0, 5);
+    document.getElementById('dashboard-recent-awards').innerHTML = recentAwards.length
+        ? recentAwards.map((award) => `<article class="dashboard-award-item">
+            <span class="dashboard-award-avatar" aria-hidden="true">${escapeHtml(award.member_name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>
+            <span><strong>${escapeHtml(award.member_name)}</strong><small>+${award.points} pts · ${escapeHtml(award.description)}</small></span>
+        </article>`).join('')
+        : '<p class="empty-cell">Sign in as staff to view recent point awards.</p>';
 }
 
 async function loadProfile() {
@@ -825,6 +971,18 @@ async function loadProfile() {
     document.getElementById('profile-name').textContent = result.profile.name;
     document.getElementById('profile-role').textContent = result.profile.role.toUpperCase();
     document.getElementById('profile-points').textContent = Number(result.profile.points || 0).toLocaleString();
+    const pointsActivity = result.points_activity || [];
+    document.getElementById('profile-earned-points').textContent = Number(result.earned_points || 0).toLocaleString();
+    document.getElementById('profile-points-body').innerHTML = pointsActivity.length
+        ? pointsActivity.map((item) => {
+            const date = parseServerTimestamp(item.created_at);
+            const dateText = date && !Number.isNaN(date.valueOf())
+                ? date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+                : '—';
+            const delta = Number(item.points_delta || 0);
+            return `<tr><td><strong>${escapeHtml(item.source)}</strong></td><td>${escapeHtml(item.description || '')}</td><td>${escapeHtml(dateText)}</td><td class="align-right ${delta >= 0 ? 'adjustment-add' : 'adjustment-deduct'}">${delta > 0 ? '+' : ''}${delta.toLocaleString()} pts</td></tr>`;
+        }).join('')
+        : '<tr><td colspan="4" class="empty-cell">No points activity yet.</td></tr>';
     document.getElementById('profile-attendance-count').textContent = result.attendance.length.toLocaleString();
     document.getElementById('profile-guild-id').textContent = result.profile.custom_id || '—';
     document.getElementById('profile-tier').textContent = result.profile.role === 'member'
@@ -888,10 +1046,12 @@ function clearPrivateProfileData() {
     document.getElementById('profile-name').textContent = 'My guild profile';
     document.getElementById('profile-role').textContent = 'MEMBER';
     document.getElementById('profile-points').textContent = '0';
+    document.getElementById('profile-earned-points').textContent = '0';
     document.getElementById('profile-attendance-count').textContent = '0';
     document.getElementById('profile-guild-id').textContent = '—';
     document.getElementById('profile-tier').textContent = 'Guild member';
     document.getElementById('profile-attendance-body').innerHTML = '<tr><td colspan="3" class="empty-cell">No attendance records yet.</td></tr>';
+    document.getElementById('profile-points-body').innerHTML = '<tr><td colspan="4" class="empty-cell">No points activity yet.</td></tr>';
     document.getElementById('profile-task-notice').textContent = '';
     document.getElementById('profile-task-list').replaceChildren();
 }
@@ -1209,15 +1369,25 @@ async function loadPosAnalytics() {
     document.getElementById('pos-low-stock').innerHTML = result.low_stock.length
         ? result.low_stock.map((item) => `<div class="pos-low-stock-item"><strong>${escapeHtml(item.name)}</strong><span>${Number(item.inventory)} in stock · threshold ${Number(item.low_stock_threshold)}</span></div>`).join('')
         : '<p class="empty-state">No products are below their stock threshold.</p>';
-    if (currentView === 'admin') {
-        const summary = await api('/api/pos/admin-summary');
-        document.getElementById('pos-category-summary-body').innerHTML = summary.categories.length
-            ? summary.categories.map((category) => `<tr><td><strong>${escapeHtml(category.category)}</strong></td><td>${Number(category.quantity_sold).toLocaleString()}</td><td>${formatMerchPrice(category.gross_cents)}</td><td>−${formatMerchPrice(category.discount_cents)}</td><td>${formatMerchPrice(category.net_sales_cents)}</td><td>${formatMerchPrice(category.production_cost_cents)}</td><td class="pos-profit-cell">${formatMerchPrice(category.profit_cents)}</td></tr>`).join('')
-            : '<tr><td class="empty-cell" colspan="7">No sales recorded.</td></tr>';
-        document.getElementById('pos-category-summary-total').innerHTML = summary.categories.length
-            ? `<tr><th>Total</th><th>${Number(summary.totals.quantity_sold).toLocaleString()}</th><th>${formatMerchPrice(summary.totals.gross_cents)}</th><th>−${formatMerchPrice(summary.totals.discount_cents)}</th><th>${formatMerchPrice(summary.totals.net_sales_cents)}</th><th>${formatMerchPrice(summary.totals.production_cost_cents)}</th><th>${formatMerchPrice(summary.totals.profit_cents)}</th></tr>`
-            : '';
-    }
+    if (currentView === 'admin') await loadPosAdminSummary();
+}
+
+async function loadPosAdminSummary() {
+    const params = new URLSearchParams();
+    const startDate = document.getElementById('pos-summary-start-date').value;
+    const endDate = document.getElementById('pos-summary-end-date').value;
+    const buyerType = document.getElementById('pos-summary-buyer-type').value;
+    if (startDate) params.set('start_date', startDate);
+    if (endDate) params.set('end_date', endDate);
+    if (buyerType) params.set('buyer_type', buyerType);
+    const query = params.toString();
+    const summary = await api(`/api/pos/admin-summary${query ? `?${query}` : ''}`);
+    document.getElementById('pos-category-summary-body').innerHTML = summary.categories.length
+        ? summary.categories.map((category) => `<tr><td><strong>${escapeHtml(category.category)}</strong></td><td>${Number(category.quantity_sold).toLocaleString()}</td><td>${formatMerchPrice(category.gross_cents)}</td><td>−${formatMerchPrice(category.discount_cents)}</td><td>${formatMerchPrice(category.net_sales_cents)}</td><td>${formatMerchPrice(category.production_cost_cents)}</td><td class="pos-profit-cell">${formatMerchPrice(category.profit_cents)}</td></tr>`).join('')
+        : '<tr><td class="empty-cell" colspan="7">No sales match these filters.</td></tr>';
+    document.getElementById('pos-category-summary-total').innerHTML = summary.categories.length
+        ? `<tr><th>Total</th><th>${Number(summary.totals.quantity_sold).toLocaleString()}</th><th>${formatMerchPrice(summary.totals.gross_cents)}</th><th>−${formatMerchPrice(summary.totals.discount_cents)}</th><th>${formatMerchPrice(summary.totals.net_sales_cents)}</th><th>${formatMerchPrice(summary.totals.production_cost_cents)}</th><th>${formatMerchPrice(summary.totals.profit_cents)}</th></tr>`
+        : '';
 }
 
 async function setPosTab(tab) {
@@ -1233,6 +1403,16 @@ async function setPosTab(tab) {
         await loadMerch();
     }
 }
+
+document.getElementById('pos-summary-apply').addEventListener('click', () => {
+    void loadPosAdminSummary().catch((error) => showToast(error.message, true));
+});
+document.getElementById('pos-summary-clear').addEventListener('click', () => {
+    document.getElementById('pos-summary-start-date').value = '';
+    document.getElementById('pos-summary-end-date').value = '';
+    document.getElementById('pos-summary-buyer-type').value = '';
+    void loadPosAdminSummary().catch((error) => showToast(error.message, true));
+});
 
 function renderMembers() {
     const term = document.getElementById('search-member').value.trim().toLowerCase();
@@ -1628,6 +1808,10 @@ function setView(role) {
     document.querySelectorAll('.executive-only').forEach((element) => element.classList.toggle('hidden', !['executive', 'admin'].includes(role)));
     document.querySelectorAll('.admin-only').forEach((element) => element.classList.toggle('hidden', role !== 'admin'));
     document.querySelectorAll('.task-staff-only').forEach((element) => element.classList.toggle('hidden', !isOfficer));
+    const canAssignCommittee = ['executive', 'admin'].includes(role);
+    const createCommittee = document.getElementById('task-committee');
+    createCommittee.disabled = !canAssignCommittee;
+    if (!canAssignCommittee) createCommittee.value = 'General';
     document.querySelectorAll('.signed-in-only').forEach((element) => element.classList.toggle('hidden', !authenticatedStaff));
     document.getElementById('profile-quest-panel').classList.toggle('hidden', !authenticatedStaff);
     document.getElementById('merch-admin-panel').classList.toggle('hidden', role !== 'admin');
@@ -2417,6 +2601,8 @@ document.getElementById('form-create-task').addEventListener('submit', async (ev
     };
     try {
         await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+        archivedTasksView = false;
+        document.getElementById('task-workspace-filter').value = workspaceValue;
         document.getElementById('task-title').value = '';
         document.getElementById('task-description').value = '';
         document.getElementById('task-link').value = '';
@@ -2434,6 +2620,13 @@ document.getElementById('form-create-task').addEventListener('submit', async (ev
 
 document.getElementById('task-event-select').addEventListener('change', () => {
     renderTaskEventOptions();
+    void loadEventTasks();
+});
+document.getElementById('task-workspace-filter').addEventListener('change', () => {
+    void loadEventTasks();
+});
+document.getElementById('task-toggle-archived').addEventListener('click', () => {
+    archivedTasksView = !archivedTasksView;
     void loadEventTasks();
 });
 
@@ -2462,6 +2655,8 @@ document.querySelectorAll('[data-task-view]').forEach((button) => {
 });
 document.getElementById('task-open-create').addEventListener('click', () => {
     const panel = document.getElementById('task-create-panel');
+    const workspaceFilter = document.getElementById('task-workspace-filter').value;
+    if (workspaceFilter) document.getElementById('task-workspace-create').value = workspaceFilter;
     panel.open = true;
     panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
     document.getElementById('task-title').focus({ preventScroll: true });
@@ -2553,6 +2748,44 @@ document.getElementById('task-calendar').addEventListener('click', (event) => {
 });
 
 const eventTaskList = document.getElementById('event-task-list');
+async function handleTaskLifecycleClick(event) {
+    const deleteTask = event.target.closest('[data-delete-task]');
+    const deleteSubtask = event.target.closest('[data-delete-subtask]');
+    const archiveTask = event.target.closest('[data-toggle-task-archive]');
+    if (!deleteTask && !deleteSubtask && !archiveTask) return;
+    const isDeleteTask = Boolean(deleteTask);
+    if ((isDeleteTask || deleteSubtask) &&
+        !window.confirm(isDeleteTask ? 'Delete this task and all its comments, attachments, and subtasks?' : 'Delete this subtask?')) return;
+    try {
+        if (deleteTask) {
+            const reason = promptTaskChangeReason('deleting this task');
+            if (!reason) return;
+            await api(`/api/tasks/${deleteTask.dataset.deleteTask}`, {
+                method: 'DELETE',
+                body: JSON.stringify({ reason })
+            });
+            showToast('Task deleted.');
+        } else if (archiveTask) {
+            const archived = archiveTask.dataset.archived !== 'true';
+            const reason = promptTaskChangeReason(archived ? 'archiving this task' : 'restoring this task');
+            if (!reason) return;
+            await api(`/api/tasks/${archiveTask.dataset.toggleTaskArchive}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ archived, reason })
+            });
+            showToast(archived ? 'Task archived.' : 'Task restored.');
+        } else {
+            await api(`/api/tasks/${deleteSubtask.dataset.taskId}/subtasks/${deleteSubtask.dataset.deleteSubtask}`, { method: 'DELETE' });
+            showToast('Subtask deleted.');
+        }
+        await loadEventTasks();
+    } catch (error) {
+        showToast(error.message, true);
+    }
+}
+
+eventTaskList.addEventListener('click', handleTaskLifecycleClick);
+document.getElementById('task-list-view').addEventListener('click', handleTaskLifecycleClick);
 document.getElementById('task-list-body').addEventListener('change', (event) => {
     const statusSelect = event.target.closest('[data-task-list-status]');
     if (!statusSelect) return;
@@ -2564,11 +2797,13 @@ document.getElementById('task-list-body').addEventListener('click', async (event
     if (!button) return;
     const taskId = button.dataset.taskListSave;
     const status = document.querySelector(`[data-task-list-status="${taskId}"]`);
+    const reason = promptTaskChangeReason('updating this task');
+    if (!reason) return;
     button.disabled = true;
     try {
         await api(`/api/tasks/${taskId}`, {
             method: 'PATCH',
-            body: JSON.stringify({ status: status.value })
+            body: JSON.stringify({ status: status.value, reason })
         });
         showToast('Task status updated.');
         await loadEventTasks();
@@ -2737,27 +2972,36 @@ eventTaskList.addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
         if (updateForm) {
+            const reason = promptTaskChangeReason('updating this task');
+            if (!reason) return;
             await api(`/api/tasks/${updateForm.dataset.taskUpdate}`, {
                 method: 'PATCH',
                 body: JSON.stringify({
                     status: updateForm.elements.status.value,
                     priority: updateForm.elements.priority.value,
                     deadline: updateForm.elements.deadline.value,
-                    assignees: Array.from(updateForm.elements.assignees.selectedOptions, (option) => option.value)
+                    assignees: Array.from(updateForm.elements.assignees.selectedOptions, (option) => option.value),
+                    reason
                 })
             });
             showToast('Task updated.');
         } else if (editForm) {
+            const reason = promptTaskChangeReason('updating this task');
+            if (!reason) return;
+            const taskChanges = {
+                title: editForm.elements.title.value.trim(),
+                description: editForm.elements.description.value.trim(),
+                link_url: editForm.elements.link_url.value.trim(),
+                workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
+                points_reward: Number(editForm.elements.points_reward.value),
+                reason
+            };
+            if (['executive', 'admin'].includes(currentView)) {
+                taskChanges.committee = editForm.elements.committee.value.trim();
+            }
             await api(`/api/tasks/${editForm.dataset.taskEdit}`, {
                 method: 'PATCH',
-                body: JSON.stringify({
-                    title: editForm.elements.title.value.trim(),
-                    committee: editForm.elements.committee.value.trim(),
-                    description: editForm.elements.description.value.trim(),
-                    link_url: editForm.elements.link_url.value.trim(),
-                    workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
-                    points_reward: Number(editForm.elements.points_reward.value)
-                })
+                body: JSON.stringify(taskChanges)
             });
             showToast('Task details saved.');
         } else if (commentForm) {
@@ -2802,31 +3046,12 @@ eventTaskList.addEventListener('submit', async (event) => {
     }
 });
 
-eventTaskList.addEventListener('click', async (event) => {
-    const deleteTask = event.target.closest('[data-delete-task]');
-    const deleteSubtask = event.target.closest('[data-delete-subtask]');
-    if (!deleteTask && !deleteSubtask) return;
-    const message = deleteTask ? 'Delete this task and all its comments, attachments, and subtasks?' : 'Delete this subtask?';
-    if (!window.confirm(message)) return;
-    try {
-        if (deleteTask) {
-            await api(`/api/tasks/${deleteTask.dataset.deleteTask}`, { method: 'DELETE' });
-            showToast('Task deleted.');
-        } else {
-            await api(`/api/tasks/${deleteSubtask.dataset.taskId}/subtasks/${deleteSubtask.dataset.deleteSubtask}`, { method: 'DELETE' });
-            showToast('Subtask deleted.');
-        }
-        await loadEventTasks();
-    } catch (error) {
-        showToast(error.message, true);
-    }
-});
-
 ['task-search', 'task-filter-status', 'task-filter-priority', 'task-filter-assignee'].forEach((id) => {
     document.getElementById(id).addEventListener(id === 'task-search' ? 'input' : 'change', () => renderEventTasks());
 });
 
 document.getElementById('search-member').addEventListener('input', renderMembers);
+document.getElementById('dashboard-member-search').addEventListener('input', renderDashboard);
 document.getElementById('event-search').addEventListener('input', renderEvents);
 document.getElementById('event-sort').addEventListener('change', renderEvents);
 document.querySelectorAll('[data-event-scope]').forEach((button) => button.addEventListener('click', () => {
