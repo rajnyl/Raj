@@ -311,6 +311,11 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS deadline DATE');
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Not started'");
         await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS points_reward INTEGER NOT NULL DEFAULT 1');
+        await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE");
+        await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT ''");
+        await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS progress_updated_by TEXT NOT NULL DEFAULT ''");
+        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS progress_updated_at TIMESTAMPTZ');
+        await pgPool.query("UPDATE public.event_tasks SET progress_updated_by = created_by, progress_updated_at = COALESCE(progress_updated_at, updated_at, created_at) WHERE progress_updated_by = '' OR progress_updated_at IS NULL");
         await pgPool.query("UPDATE public.event_tasks SET status = CASE WHEN progress >= 100 THEN 'Complete' WHEN progress > 0 THEN 'Open' ELSE 'Not started' END WHERE status = 'Not started' AND progress > 0");
         await pgPool.query(`CREATE TABLE IF NOT EXISTS event_task_assignees (
             task_id BIGINT NOT NULL REFERENCES event_tasks(id) ON DELETE CASCADE,
@@ -346,6 +351,18 @@ async function initializeDatabase() {
             mime_type TEXT NOT NULL,
             content_base64 TEXT NOT NULL,
             created_by TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await pgPool.query(`CREATE TABLE IF NOT EXISTS event_task_audit_logs (
+            id BIGSERIAL PRIMARY KEY,
+            task_id BIGINT NOT NULL,
+            task_title TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('updated', 'resolved', 'deleted')),
+            actor_id TEXT NOT NULL,
+            actor_name TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            changes_json TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`);
         await pgPool.query(`CREATE TABLE IF NOT EXISTS project_workspaces (
@@ -494,10 +511,11 @@ async function initializeDatabase() {
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_merch_order_items_order ON merch_order_items(order_id)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_event_tasks_event_committee ON event_tasks(event_id, committee)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_event_task_comments_task ON event_task_comments(task_id, id)');
+        await pgPool.query('CREATE INDEX IF NOT EXISTS idx_event_task_audit_logs_created ON event_task_audit_logs(id DESC)');
         for (const table of [
             'members', 'events', 'attendance_logs', 'point_adjustments', 'staff_credentials',
             'announcements', 'announcement_reactions', 'event_tasks', 'event_task_comments', 'event_task_attachments',
-            'event_task_assignees', 'event_task_subtasks', 'merch_items', 'merch_item_variants',
+            'event_task_assignees', 'event_task_subtasks', 'event_task_audit_logs', 'merch_items', 'merch_item_variants',
             'merch_orders', 'merch_order_items', 'merch_order_payments'
         ]) {
             await pgPool.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
@@ -505,7 +523,7 @@ async function initializeDatabase() {
         await pgPool.query(`REVOKE ALL ON TABLE public.members, public.events, public.attendance_logs,
             public.point_adjustments, public.staff_credentials, public.announcements, public.event_tasks,
             public.announcement_reactions, public.event_task_comments, public.event_task_attachments,
-            public.event_task_assignees, public.event_task_subtasks, public.merch_items,
+            public.event_task_assignees, public.event_task_subtasks, public.event_task_audit_logs, public.merch_items,
             public.merch_item_variants, public.merch_orders, public.merch_order_items,
             public.merch_order_payments FROM PUBLIC, anon, authenticated`);
         await pgPool.query(`REVOKE ALL ON SEQUENCE public.events_id_seq, public.attendance_logs_id_seq,
@@ -647,6 +665,11 @@ async function initializeDatabase() {
                 await dbRun(`PRAGMA foreign_keys = ${foreignKeysEnabled ? 'ON' : 'OFF'}`);
             }
         }
+        await ensureColumn('event_tasks', 'archived', 'INTEGER NOT NULL DEFAULT 0');
+        await ensureColumn('event_tasks', 'updated_by', "TEXT NOT NULL DEFAULT ''");
+        await ensureColumn('event_tasks', 'progress_updated_by', "TEXT NOT NULL DEFAULT ''");
+        await ensureColumn('event_tasks', 'progress_updated_at', 'TEXT');
+        await dbRun("UPDATE event_tasks SET progress_updated_by = created_by, progress_updated_at = COALESCE(progress_updated_at, updated_at, created_at) WHERE progress_updated_by = '' OR progress_updated_at IS NULL");
         await dbRun("UPDATE event_tasks SET status = CASE WHEN progress >= 100 THEN 'Complete' WHEN progress > 0 THEN 'Open' ELSE 'Not started' END WHERE status = 'Not started' AND progress > 0");
         await dbRun(`CREATE TABLE IF NOT EXISTS event_task_assignees (
             task_id INTEGER NOT NULL REFERENCES event_tasks(id) ON DELETE CASCADE,
@@ -682,6 +705,18 @@ async function initializeDatabase() {
             mime_type TEXT NOT NULL,
             content_base64 TEXT NOT NULL,
             created_by TEXT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await dbRun(`CREATE TABLE IF NOT EXISTS event_task_audit_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            task_id INTEGER NOT NULL,
+            task_title TEXT NOT NULL,
+            action TEXT NOT NULL CHECK (action IN ('updated', 'resolved', 'deleted')),
+            actor_id TEXT NOT NULL,
+            actor_name TEXT NOT NULL,
+            actor_role TEXT NOT NULL,
+            reason TEXT NOT NULL,
+            changes_json TEXT NOT NULL,
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`);
         await dbRun(`CREATE TABLE IF NOT EXISTS project_workspaces (
@@ -828,6 +863,7 @@ async function initializeDatabase() {
         await dbRun('CREATE INDEX IF NOT EXISTS idx_merch_order_items_order ON merch_order_items(order_id)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_event_tasks_event_committee ON event_tasks(event_id, committee)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_event_task_comments_task ON event_task_comments(task_id, id)');
+        await dbRun('CREATE INDEX IF NOT EXISTS idx_event_task_audit_logs_created ON event_task_audit_logs(id DESC)');
     }
     await bootstrapAdministratorAccount();
 }
@@ -1111,11 +1147,50 @@ app.get('/api/auth/me', (req, res, next) => {
 
 app.get('/api/profile', requireAuthenticatedAccount, async (req, res) => {
     try {
-        const attendance = await dbAll(
-            `SELECT id, timestamp, event_name, event_id, points_awarded
-             FROM attendance_logs WHERE nfc_uid = ? ORDER BY id DESC`,
-            [req.staff.nfc_uid]
-        );
+        const [attendance, pointsActivity, pointsSummary] = await Promise.all([
+            dbAll(
+                `SELECT id, timestamp, event_name, event_id, points_awarded
+                 FROM attendance_logs WHERE nfc_uid = ? ORDER BY id DESC`,
+                [req.staff.nfc_uid]
+            ),
+            dbAll(
+                `SELECT source, description, points_delta, created_at FROM (
+                    SELECT 'Event attendance' AS source, event_name AS description,
+                        points_awarded AS points_delta, timestamp AS created_at
+                    FROM attendance_logs WHERE nfc_uid = ?
+                    UNION ALL
+                    SELECT 'Quest completed' AS source, t.title AS description,
+                        s.points_awarded AS points_delta, s.submitted_at AS created_at
+                    FROM event_task_submissions s
+                    JOIN event_tasks t ON t.id = s.task_id
+                    JOIN members m ON UPPER(m.custom_id) = UPPER(s.guild_id)
+                    WHERE m.nfc_uid = ? AND s.submitted_at IS NOT NULL AND s.points_awarded > 0
+                    UNION ALL
+                    SELECT 'Merch purchase' AS source, order_code AS description,
+                        points_awarded AS points_delta, created_at
+                    FROM merch_orders
+                    WHERE UPPER(buyer_id) = UPPER(?) AND points_awarded > 0 AND voided_at IS NULL
+                    UNION ALL
+                    SELECT 'Points adjustment' AS source, reason AS description,
+                        delta AS points_delta, created_at
+                    FROM point_adjustments WHERE nfc_uid = ?
+                ) activity
+                ORDER BY created_at DESC LIMIT 100`,
+                [req.staff.nfc_uid, req.staff.nfc_uid, req.staff.custom_id, req.staff.nfc_uid]
+            ),
+            dbGet(
+                `SELECT
+                    COALESCE((SELECT SUM(points_awarded) FROM attendance_logs WHERE nfc_uid = ?), 0)
+                    + COALESCE((SELECT SUM(s.points_awarded) FROM event_task_submissions s
+                        JOIN members m ON UPPER(m.custom_id) = UPPER(s.guild_id)
+                        WHERE m.nfc_uid = ? AND s.submitted_at IS NOT NULL AND s.points_awarded > 0), 0)
+                    + COALESCE((SELECT SUM(points_awarded) FROM merch_orders
+                        WHERE UPPER(buyer_id) = UPPER(?) AND points_awarded > 0 AND voided_at IS NULL), 0)
+                    + COALESCE((SELECT SUM(delta) FROM point_adjustments WHERE nfc_uid = ? AND delta > 0), 0)
+                    AS earned_points`,
+                [req.staff.nfc_uid, req.staff.nfc_uid, req.staff.custom_id, req.staff.nfc_uid]
+            )
+        ]);
         return res.json({
             profile: {
                 name: req.staff.name,
@@ -1124,7 +1199,9 @@ app.get('/api/profile', requireAuthenticatedAccount, async (req, res) => {
                 points: req.staff.points,
                 tier: req.staff.tier
             },
-            attendance
+            attendance,
+            points_activity: pointsActivity,
+            earned_points: Number(pointsSummary.earned_points || 0)
         });
     } catch (error) {
         console.error('Could not load personal profile:', error.message);
@@ -1144,7 +1221,7 @@ app.get('/api/profile/tasks', requireAuthenticatedAccount, async (req, res) => {
              LEFT JOIN project_workspaces w ON w.id = t.workspace_id
              JOIN event_task_assignees a ON a.task_id = t.id
              LEFT JOIN event_task_submissions s ON s.task_id = t.id AND UPPER(s.guild_id) = UPPER(a.guild_id)
-             WHERE UPPER(a.guild_id) = UPPER(?)
+             WHERE UPPER(a.guild_id) = UPPER(?) AND t.archived = FALSE
              ORDER BY CASE WHEN t.deadline IS NULL THEN 1 ELSE 0 END, t.deadline, t.id DESC`,
             [req.staff.custom_id]
         );
@@ -1164,12 +1241,17 @@ app.post('/api/profile/tasks/:id/submission', requireAuthenticatedAccount, async
     try {
         const result = await withWriteTransaction(async () => {
             const task = await dbGet(
-                `SELECT id, points_reward FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
+                `SELECT id, points_reward, archived FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
                 [taskId]
             );
             if (!task) {
                 const error = new Error('Task not found.');
                 error.status = 404;
+                throw error;
+            }
+            if (task.archived === true || Number(task.archived) === 1) {
+                const error = new Error('Archived tasks cannot be submitted.');
+                error.status = 409;
                 throw error;
             }
             const member = await dbGet(
@@ -1212,7 +1294,7 @@ app.post('/api/profile/tasks/:id/submission', requireAuthenticatedAccount, async
         });
         return res.json({ success: true, ...result });
     } catch (error) {
-        if (error.status === 403 || error.status === 404) return res.status(error.status).json({ error: error.message });
+        if (error.status === 403 || error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
         console.error('Could not update task submission:', error.message);
         return res.status(500).json({ error: 'Could not update your task submission.' });
     }
@@ -1729,12 +1811,40 @@ app.get('/api/pos/analytics', requireStaff, requireRoles('officer', 'executive',
     }
 });
 
-app.get('/api/pos/admin-summary', requireStaff, requireRoles('admin'), async (_req, res) => {
+app.get('/api/pos/admin-summary', requireStaff, requireRoles('admin'), async (req, res) => {
+    const startDate = typeof req.query.start_date === 'string' ? req.query.start_date.trim() : '';
+    const endDate = typeof req.query.end_date === 'string' ? req.query.end_date.trim() : '';
+    const buyerType = typeof req.query.buyer_type === 'string' ? req.query.buyer_type : '';
+    if ((req.query.start_date !== undefined && typeof req.query.start_date !== 'string') ||
+        (req.query.end_date !== undefined && typeof req.query.end_date !== 'string') ||
+        (req.query.buyer_type !== undefined && typeof req.query.buyer_type !== 'string') ||
+        (startDate && !isValidDateString(startDate)) || (endDate && !isValidDateString(endDate)) ||
+        (startDate && endDate && startDate > endDate) ||
+        !['', 'member', 'walk-in'].includes(buyerType)) {
+        return res.status(400).json({ error: 'Choose a valid inclusive date range and purchase type.' });
+    }
     try {
+        const conditions = ["o.fulfillment_status <> 'cancelled'"];
+        const parameters = [];
+        const purchaseDate = usesPostgres
+            ? "(o.created_at AT TIME ZONE 'Asia/Manila')::date"
+            : "DATE(o.created_at, '+8 hours')";
+        if (startDate) {
+            conditions.push(`${purchaseDate} >= ?`);
+            parameters.push(startDate);
+        }
+        if (endDate) {
+            conditions.push(`${purchaseDate} <= ?`);
+            parameters.push(endDate);
+        }
+        if (buyerType) {
+            conditions.push('o.buyer_type = ?');
+            parameters.push(buyerType);
+        }
         const lines = await dbAll(`SELECT i.order_id, i.category, i.quantity, i.subtotal_cents, i.unit_cost_cents,
             o.subtotal_cents AS order_subtotal_cents, o.discount_cents
             FROM merch_order_items i JOIN merch_orders o ON o.id = i.order_id
-            WHERE o.fulfillment_status <> 'cancelled' ORDER BY i.order_id, i.id`);
+            WHERE ${conditions.join(' AND ')} ORDER BY i.order_id, i.id`, parameters);
         const summaries = new Map();
         let totalQuantity = 0;
         let totalGross = 0n;
@@ -2513,20 +2623,51 @@ app.patch('/api/project-items/:itemId', requireStaff, requireRoles(...taskStaffR
     }
 });
 
+app.get('/api/task-audit', requireStaff, requireRoles(...taskStaffRoles), async (_req, res) => {
+    try {
+        const logs = await dbAll(
+            `SELECT id, task_id, task_title, action, actor_id, actor_name, actor_role,
+                reason, changes_json, created_at
+             FROM event_task_audit_logs ORDER BY id DESC LIMIT 100`
+        );
+        return res.json(logs);
+    } catch (error) {
+        console.error('Could not load task audit history:', error.message);
+        return res.status(500).json({ error: 'Could not load task audit history.' });
+    }
+});
+
 app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
     const eventId = req.query.event_id ? Number(req.query.event_id) : null;
+    const workspaceId = req.query.workspace_id ? Number(req.query.workspace_id) : null;
+    const archived = req.query.archived === 'true';
+    if (req.query.archived !== undefined && !['true', 'false'].includes(req.query.archived)) {
+        return res.status(400).json({ error: 'Choose whether to show archived tasks.' });
+    }
     if (eventId !== null && (!Number.isInteger(eventId) || eventId < 1)) return res.status(400).json({ error: 'Choose a valid event.' });
+    if (workspaceId !== null && (!Number.isInteger(workspaceId) || workspaceId < 1)) return res.status(400).json({ error: 'Choose a valid workspace.' });
     try {
+        const conditions = ['t.archived = ?'];
+        const params = [archived];
+        if (eventId !== null) {
+            conditions.push('t.event_id = ?');
+            params.push(eventId);
+        }
+        if (workspaceId !== null) {
+            conditions.push('t.workspace_id = ?');
+            params.push(workspaceId);
+        }
         const tasks = await dbAll(
             `SELECT t.id, t.event_id, e.name AS event_name, t.workspace_id, w.name AS workspace_name,
                 t.committee, t.title, t.description, t.priority, t.points_reward,
-                t.progress, t.status, t.deadline, t.link_url, t.created_by, t.created_at, t.updated_at
+                t.progress, t.status, t.deadline, t.link_url, t.created_by, t.created_at, t.updated_at,
+                t.updated_by, t.archived, t.progress_updated_by, t.progress_updated_at
              FROM event_tasks t LEFT JOIN events e ON e.id = t.event_id
              LEFT JOIN project_workspaces w ON w.id = t.workspace_id
-             ${eventId === null ? '' : 'WHERE t.event_id = ?'}
+             WHERE ${conditions.join(' AND ')}
              ORDER BY COALESCE(e.name, 'General tasks'), t.committee,
                 CASE t.priority WHEN 'High' THEN 1 WHEN 'Medium' THEN 2 ELSE 3 END, t.id`,
-            eventId === null ? [] : [eventId]
+            params
         );
         if (!tasks.length) return res.json([]);
         const taskIds = tasks.map((task) => task.id);
@@ -2562,7 +2703,12 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
 app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
     const eventId = req.body?.event_id ? Number(req.body.event_id) : null;
     const workspaceId = req.body?.workspace_id ? Number(req.body.workspace_id) : null;
-    const committee = typeof req.body?.committee === 'string' ? req.body.committee.trim() : '';
+    const canAssignCommittee = ['executive', 'admin'].includes(req.staff.role);
+    const requestedCommittee = typeof req.body?.committee === 'string' ? req.body.committee.trim() : '';
+    if (!canAssignCommittee && requestedCommittee && requestedCommittee.toLowerCase() !== 'general') {
+        return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
+    }
+    const committee = canAssignCommittee && requestedCommittee ? requestedCommittee : 'General';
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     const priority = req.body?.priority;
@@ -2604,15 +2750,15 @@ app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req
             let inserted;
             if (usesPostgres) {
                 inserted = await dbGet(
-                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name]
+                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id`,
+                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
                 );
             } else {
                 inserted = await dbRun(
-                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name]
+                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
                 );
             }
             const id = inserted.id || inserted.lastID;
@@ -2631,7 +2777,9 @@ app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req
 app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
     const taskId = Number(req.params.id);
     const body = req.body || {};
+    const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (!Number.isInteger(taskId) || taskId < 1) return res.status(400).json({ error: 'Provide a valid task ID.' });
+    if (!reason || reason.length > 500) return res.status(400).json({ error: 'Enter a reason for changing this task (up to 500 characters).' });
     const changes = [];
     const values = [];
     const set = (column, value) => { changes.push(`${column} = ?`); values.push(value); };
@@ -2640,8 +2788,15 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         set('title', body.title.trim());
     }
     if (Object.hasOwn(body, 'committee')) {
+        if (!['executive', 'admin'].includes(req.staff.role)) {
+            return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
+        }
         if (typeof body.committee !== 'string' || !body.committee.trim() || body.committee.trim().length > 100) return res.status(400).json({ error: 'Committee is required and must be at most 100 characters.' });
         set('committee', body.committee.trim());
+    }
+    if (Object.hasOwn(body, 'archived')) {
+        if (typeof body.archived !== 'boolean') return res.status(400).json({ error: 'Choose whether this task is archived.' });
+        set('archived', body.archived);
     }
     if (Object.hasOwn(body, 'description')) {
         if (typeof body.description !== 'string' || body.description.length > 5000) return res.status(400).json({ error: 'Task details must be at most 5,000 characters.' });
@@ -2683,6 +2838,9 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         const progress = status === 'Complete' ? 100 : status === 'Open' ? 50 : 0;
         set('status', status);
         set('progress', progress);
+        changes.push('progress_updated_by = ?');
+        values.push(req.staff.name);
+        changes.push('progress_updated_at = CURRENT_TIMESTAMP');
     }
     if (Object.hasOwn(body, 'assignees')) {
         const guildIds = body.assignees;
@@ -2697,10 +2855,14 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         }
     }
     if (!changes.length && !Object.hasOwn(body, 'assignees')) return res.status(400).json({ error: 'Provide at least one task field to update.' });
+    if (changes.length || Object.hasOwn(body, 'assignees')) set('updated_by', req.staff.name);
     try {
         await withWriteTransaction(async () => {
             const task = await dbGet(
-                `SELECT id FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
+                `SELECT id, title, committee, description, priority, points_reward, progress, status,
+                    workspace_id, deadline, link_url, archived, updated_by,
+                    progress_updated_by, progress_updated_at
+                 FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
                 [taskId]
             );
             if (!task) {
@@ -2708,6 +2870,10 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
                 error.status = 404;
                 throw error;
             }
+            const assigneesBefore = Object.hasOwn(body, 'assignees')
+                ? (await dbAll('SELECT guild_id FROM event_task_assignees WHERE task_id = ? ORDER BY guild_id', [taskId]))
+                    .map((assignee) => assignee.guild_id)
+                : null;
             if (changes.length) {
                 await dbRun(`UPDATE event_tasks SET ${changes.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [...values, taskId]);
             }
@@ -2716,6 +2882,36 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
                 for (const guildId of body.assignees) {
                     await dbRun('INSERT INTO event_task_assignees (task_id, guild_id) VALUES (?, ?)', [taskId, guildId]);
                 }
+            }
+            const updatedTask = await dbGet(
+                `SELECT title, committee, description, priority, points_reward, progress, status,
+                    workspace_id, deadline, link_url, archived, updated_by,
+                    progress_updated_by, progress_updated_at FROM event_tasks WHERE id = ?`,
+                [taskId]
+            );
+            const auditChanges = [];
+            for (const field of ['title', 'committee', 'description', 'priority', 'points_reward', 'progress', 'status', 'workspace_id', 'deadline', 'link_url', 'archived']) {
+                const before = task[field] instanceof Date ? task[field].toISOString() : task[field] ?? null;
+                const after = updatedTask[field] instanceof Date ? updatedTask[field].toISOString() : updatedTask[field] ?? null;
+                if (JSON.stringify(before) !== JSON.stringify(after)) auditChanges.push({ field, before, after });
+            }
+            if (assigneesBefore !== null) {
+                const assigneesAfter = (await dbAll(
+                    'SELECT guild_id FROM event_task_assignees WHERE task_id = ? ORDER BY guild_id',
+                    [taskId]
+                )).map((assignee) => assignee.guild_id);
+                if (JSON.stringify(assigneesBefore) !== JSON.stringify(assigneesAfter)) {
+                    auditChanges.push({ field: 'assignees', before: assigneesBefore, after: assigneesAfter });
+                }
+            }
+            if (auditChanges.length) {
+                const action = task.status !== 'Complete' && updatedTask.status === 'Complete' ? 'resolved' : 'updated';
+                await dbRun(
+                    `INSERT INTO event_task_audit_logs
+                        (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [taskId, updatedTask.title, action, req.staff.custom_id, req.staff.name, req.staff.role, reason, JSON.stringify(auditChanges)]
+                );
             }
         });
         return res.json({ success: true });
@@ -2729,9 +2925,21 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
 app.delete('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
     const taskId = Number(req.params.id);
     if (!Number.isInteger(taskId) || taskId < 1) return res.status(400).json({ error: 'Invalid task ID.' });
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!reason || reason.length > 500) return res.status(400).json({ error: 'Enter a reason for deleting this task (up to 500 characters).' });
     try {
         const deleted = await withWriteTransaction(async () => {
-            if (!await dbGet('SELECT id FROM event_tasks WHERE id = ?', [taskId])) return false;
+            const task = await dbGet('SELECT id, title FROM event_tasks WHERE id = ?', [taskId]);
+            if (!task) return false;
+            await dbRun(
+                `INSERT INTO event_task_audit_logs
+                    (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
+                 VALUES (?, ?, 'deleted', ?, ?, ?, ?, ?)`,
+                [
+                    taskId, task.title, req.staff.custom_id, req.staff.name, req.staff.role, reason,
+                    JSON.stringify([{ field: 'task', before: task.title, after: null }])
+                ]
+            );
             await dbRun('DELETE FROM event_task_attachments WHERE task_id = ?', [taskId]);
             await dbRun('DELETE FROM event_task_comments WHERE task_id = ?', [taskId]);
             await dbRun('DELETE FROM event_task_assignees WHERE task_id = ?', [taskId]);
