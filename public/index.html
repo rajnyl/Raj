@@ -8,19 +8,19 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20261112-pos-void-payments">
+    <link rel="stylesheet" href="/styles.css?v=20261208-task-workspaces">
     <script src="/offline-store.js" defer></script>
-    <script src="/app.js?v=20261112-pos-officer-access" defer></script>
+    <script src="/app.js?v=20261208-task-workspaces" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
         <section class="login-card" aria-labelledby="login-title">
             <div class="brand-mark brand-mark-large">N</div>
             <p class="eyebrow">NU CEBU GAMING GUILD</p>
-            <h1 id="login-title">Staff sign in</h1>
+            <h1 id="login-title">Member sign in</h1>
             <p class="muted">Sign in with your guild ID and password to view your private profile. Staff accounts also unlock staff tools.</p>
             <form id="login-form" class="stack-form">
-                <div><label for="login-guild-id">STAFF GUILD ID</label><input id="login-guild-id" class="field" type="text" maxlength="80" autocomplete="username" required></div>
+                <div><label for="login-guild-id">GUILD ID</label><input id="login-guild-id" class="field" type="text" maxlength="80" autocomplete="username" required></div>
                 <div><label for="login-password">PASSWORD</label><input id="login-password" class="field" type="password" autocomplete="current-password" required></div>
                 <p id="login-error" class="auth-error hidden" role="alert"></p>
                 <button class="button button-primary full-width" type="submit">Sign in</button>
@@ -72,15 +72,28 @@
                         <div><h2>Your guild at a glance</h2><p class="muted">Members, events, attendance, and quest points in one place.</p></div>
                         <div class="welcome-actions"><button class="button button-primary staff-only hidden" data-open-tab="tab-members">＋ Add member</button><button class="button button-secondary staff-only hidden" data-open-tab="tab-points">± Adjust points</button></div>
                     </div>
-                    <div class="stats-grid">
-                        <article class="stat-card"><span class="stat-label">TOTAL MEMBERS</span><strong id="stat-members">0</strong><span class="stat-foot">Registered members (staff shown separately)</span></article>
-                        <article class="stat-card"><span class="stat-label">UPCOMING EVENTS</span><strong id="stat-events">0</strong><span class="stat-foot">Available for check-in</span></article>
-                        <article class="stat-card stat-card-red"><span class="stat-label">GUILD POINTS</span><strong id="stat-points">0</strong><span class="stat-foot">Earned through attendance and quests</span></article>
+                    <div class="stats-grid dashboard-stats">
+                        <article class="stat-card dashboard-stat-card"><span class="stat-label">TOTAL MEMBERS</span><strong id="stat-members">0</strong><span class="stat-foot" id="stat-member-breakdown">Registered members (staff shown separately)</span></article>
+                        <article class="stat-card dashboard-stat-card"><span class="stat-label">UPCOMING EVENTS</span><strong id="stat-events">0</strong><span class="stat-foot">Available for check-in</span></article>
+                        <article class="stat-card stat-card-red dashboard-stat-card"><span class="stat-label">GUILD POINTS</span><strong id="stat-points">0</strong><span class="stat-foot">Earned through attendance and quests</span></article>
                     </div>
-                    <section class="panel">
-                        <div class="panel-heading"><div><h2>Top contributors</h2><p class="muted">Guild leaderboard by total points</p></div><span class="panel-tag">LEADERBOARD</span></div>
-                        <div class="table-wrap"><table><thead><tr><th>RANK</th><th>MEMBER</th><th>TIER</th><th class="align-right">POINTS</th></tr></thead><tbody id="leaderboard-body"><tr><td colspan="4" class="empty-cell">No members registered yet.</td></tr></tbody></table></div>
-                    </section>
+                    <div class="dashboard-content-grid">
+                        <section class="panel dashboard-leaderboard">
+                            <div class="panel-heading"><div><h2>Top contributors</h2><p class="muted">Guild leaderboard by total points</p></div><span class="panel-tag">LEADERBOARD</span></div>
+                            <div class="dashboard-leaderboard-tools"><input id="dashboard-member-search" class="field" type="search" placeholder="Search members…" aria-label="Search leaderboard members"></div>
+                            <div class="table-wrap"><table><thead><tr><th>RANK</th><th>MEMBER</th><th>TIER</th><th class="align-right">POINTS</th></tr></thead><tbody id="leaderboard-body"><tr><td colspan="4" class="empty-cell">No members registered yet.</td></tr></tbody></table></div>
+                        </section>
+                        <aside class="dashboard-side-column">
+                            <section class="panel dashboard-events-panel">
+                                <div class="panel-heading"><div><h2>Active quests &amp; events</h2><p class="muted">What’s coming up in the guild</p></div></div>
+                                <div id="dashboard-upcoming-events" class="dashboard-upcoming-events"><p class="empty-cell">No upcoming events.</p></div>
+                            </section>
+                            <section class="panel dashboard-awards-panel">
+                                <div class="panel-heading"><div><h2>Recent point awards</h2><p class="muted">Latest points awarded for guild activity</p></div></div>
+                                <div id="dashboard-recent-awards" class="dashboard-recent-awards"><p class="empty-cell">No recent point awards.</p></div>
+                            </section>
+                        </aside>
+                    </div>
                     <section class="panel staff-leaderboard">
                         <div class="panel-heading"><div><h2>Officer &amp; executive contributors</h2><p class="muted">Staff are listed separately from members</p></div></div>
                         <div class="table-wrap"><table><thead><tr><th>RANK</th><th>OFFICER</th><th>ROLE</th><th class="align-right">POINTS</th></tr></thead><tbody id="staff-leaderboard-body"><tr><td colspan="4" class="empty-cell">No staff registered yet.</td></tr></tbody></table></div>
@@ -91,10 +104,12 @@
                     <div class="welcome-row"><div><h2 id="profile-name">My guild profile</h2><p class="muted">Your points and event attendance, visible only after you sign in.</p></div><span class="panel-tag" id="profile-role">MEMBER</span></div>
                     <div class="stats-grid profile-stats">
                         <article class="stat-card"><span class="stat-label">TOTAL POINTS</span><strong id="profile-points">0</strong><span class="stat-foot">Your current guild points</span></article>
+                        <article class="stat-card"><span class="stat-label">POINTS EARNED</span><strong id="profile-earned-points">0</strong><span class="stat-foot">Earned from attendance, quests, and POS</span></article>
                         <article class="stat-card"><span class="stat-label">EVENTS ATTENDED</span><strong id="profile-attendance-count">0</strong><span class="stat-foot">Recorded check-ins</span></article>
                         <article class="stat-card"><span class="stat-label">GUILD ID</span><strong class="profile-guild-id" id="profile-guild-id">—</strong><span class="stat-foot" id="profile-tier">Guild member</span></article>
                     </div>
                     <section id="profile-quest-panel" class="panel profile-quest-panel"><div class="panel-heading"><div><h2>Your quests</h2><p class="muted">Complete assigned quests and submit your work to earn the points shown on each quest.</p></div><span class="panel-tag">PERSONAL</span></div><p id="profile-task-notice" class="profile-task-notice" aria-live="polite"></p><div id="profile-task-list" class="profile-task-list"></div></section>
+                    <section class="panel"><div class="panel-heading"><div><h2>Your points activity</h2><p class="muted">A private history of points earned and adjusted on your account.</p></div></div><div class="table-wrap"><table><thead><tr><th>ACTIVITY</th><th>DETAIL</th><th>DATE</th><th class="align-right">POINTS</th></tr></thead><tbody id="profile-points-body"><tr><td colspan="4" class="empty-cell">No points activity yet.</td></tr></tbody></table></div></section>
                     <section class="panel"><div class="panel-heading"><div><h2>Events attended</h2><p class="muted">Your attendance history and points earned</p></div></div><div class="table-wrap"><table><thead><tr><th>EVENT</th><th>DATE</th><th class="align-right">POINTS</th></tr></thead><tbody id="profile-attendance-body"><tr><td colspan="3" class="empty-cell">No attendance records yet.</td></tr></tbody></table></div></section>
                 </section>
 
@@ -212,6 +227,13 @@
                         </div>
                         <section class="panel admin-only hidden">
                             <div class="panel-heading"><div><h2>Merchandise store summary</h2><p class="muted">Category sales and profit using production costs captured when each item was sold.</p></div></div>
+                            <div class="pos-summary-filters">
+                                <label>FROM<input class="field" id="pos-summary-start-date" type="date"></label>
+                                <label>TO<input class="field" id="pos-summary-end-date" type="date"></label>
+                                <label>PURCHASE TYPE<select class="field" id="pos-summary-buyer-type"><option value="">All purchase types</option><option value="member">Guild member</option><option value="walk-in">Walk-in</option></select></label>
+                                <button class="button button-secondary" id="pos-summary-apply" type="button">Apply filters</button>
+                                <button class="button button-quiet" id="pos-summary-clear" type="button">Clear</button>
+                            </div>
                             <div class="table-wrap"><table><thead><tr><th>CATEGORY</th><th>UNITS SOLD</th><th>GROSS SALES</th><th>DISCOUNTS</th><th>NET SALES</th><th>PRODUCTION COST</th><th>PROFIT</th></tr></thead><tbody id="pos-category-summary-body"><tr><td class="empty-cell" colspan="7">No sales recorded.</td></tr></tbody><tfoot id="pos-category-summary-total"></tfoot></table></div>
                         </section>
                     </section>
@@ -379,19 +401,22 @@
                 </section>
 
                 <section id="tab-tasks" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-tasks" tabindex="0">
-                    <div class="welcome-row"><div><h2>Operations &amp; Tasks</h2><p class="muted">Coordinate event work, project boards, owners, and deadlines from one workspace.</p></div><button id="task-open-create" class="button button-primary">＋ New task</button></div>
+                    <div class="welcome-row"><div><h2>Operations &amp; Tasks</h2><p class="muted">Coordinate event work, project boards, owners, and deadlines from one workspace.</p></div><div class="task-header-actions"><button id="task-toggle-archived" class="button button-secondary" type="button" aria-pressed="false">View archived</button><button id="task-open-create" class="button button-primary">＋ New task</button></div></div>
                     <section class="task-workspace-toolbar" aria-label="Task workspace">
-                        <label class="task-event-picker" for="task-event-select">
-                            <span class="task-toolbar-icon" aria-hidden="true">▦</span>
-                            <span class="task-toolbar-label"><strong>Event workspace</strong><small id="task-selected-event-note">All events · independent tasks included</small></span>
-                            <select class="field" id="task-event-select" aria-label="Select event task workspace"><option value="">All events</option></select>
-                        </label>
+                        <div class="task-scope-filters">
+                            <label class="task-scope-select"><span>Project workspace</span><select class="field" id="task-workspace-filter" aria-label="Filter tasks by workspace"><option value="">All workspaces</option></select></label>
+                            <label class="task-event-picker" for="task-event-select">
+                                <span class="task-toolbar-icon" aria-hidden="true">▦</span>
+                                <span class="task-toolbar-label"><strong>Event</strong><small id="task-selected-event-note">All events · independent tasks included</small></span>
+                                <select class="field" id="task-event-select" aria-label="Select event"><option value="">All events</option></select>
+                            </label>
+                        </div>
                         <details id="task-create-panel" class="panel task-create-panel">
                             <summary class="task-create-summary"><span><strong>Create a quest or task</strong><small>Assign guild members and set the points for completed work.</small></span><span class="button button-primary task-create-trigger">＋ New quest</span></summary>
                             <form id="form-create-task" class="task-create-form">
                                 <div><label for="task-event-create">EVENT (OPTIONAL)</label><select class="field" id="task-event-create"><option value="">General task (not event-linked)</option></select></div>
                                 <div><label for="task-workspace-create">WORKSPACE (OPTIONAL)</label><select class="field" id="task-workspace-create"><option value="">No workspace</option></select></div>
-                                <div><label for="task-committee">COMMITTEE</label><input class="field" id="task-committee" maxlength="100" required placeholder="e.g. Logistics"></div>
+                                <div><label for="task-committee">COMMITTEE</label><input class="field" id="task-committee" maxlength="100" required placeholder="e.g. Logistics"><p class="field-hint">Only executives and administrators can assign a committee.</p></div>
                                 <div><label for="task-title">QUEST / TASK</label><input class="field" id="task-title" maxlength="160" required></div>
                                 <div><label for="task-priority">PRIORITY</label><select class="field" id="task-priority"><option>Medium</option><option>High</option><option>Low</option></select></div>
                                 <div><label for="task-points-reward">QUEST REWARD (POINTS)</label><input class="field" id="task-points-reward" type="number" min="1" max="10000" step="1" value="1" required></div>
@@ -436,22 +461,35 @@
                         </details>
                         <div id="task-active-filters" class="task-active-filters hidden" aria-live="polite"></div>
                     </section>
-                    <section id="task-calendar-view" class="task-calendar-view hidden" aria-label="Task deadline calendar">
-                        <div class="task-calendar-toolbar">
-                            <div><h2 id="task-calendar-month">Task deadlines</h2><p class="muted">Tasks appear on their due dates.</p></div>
-                            <div class="task-calendar-navigation">
-                                <button class="button calendar-nav-button" id="calendar-previous" type="button" aria-label="Previous month">‹</button>
-                                <button class="button calendar-today-button" id="calendar-today" type="button">Today</button>
-                                <button class="button calendar-nav-button" id="calendar-next" type="button" aria-label="Next month">›</button>
+                    <details id="task-calendar-view" class="task-calendar-view task-view-collapsible hidden" aria-label="Task deadline calendar">
+                        <summary><strong>Timeline</strong><span>Collapse or expand the task deadlines calendar</span></summary>
+                        <div class="task-view-collapsible-content">
+                            <div class="task-calendar-toolbar">
+                                <div><h2 id="task-calendar-month">Task deadlines</h2><p class="muted">Tasks appear on their due dates.</p></div>
+                                <div class="task-calendar-navigation">
+                                    <button class="button calendar-nav-button" id="calendar-previous" type="button" aria-label="Previous month">‹</button>
+                                    <button class="button calendar-today-button" id="calendar-today" type="button">Today</button>
+                                    <button class="button calendar-nav-button" id="calendar-next" type="button" aria-label="Next month">›</button>
+                                </div>
                             </div>
+                            <div id="task-calendar" class="task-calendar-grid"></div>
                         </div>
-                        <div id="task-calendar" class="task-calendar-grid"></div>
-                    </section>
-                    <div id="event-task-list" class="event-task-list"><div class="empty-state">Tasks appear here grouped by event and status.</div></div>
-                    <section id="task-list-view" class="panel task-list-view hidden" aria-label="Tasks in list view">
-                        <div class="table-wrap"><table><thead><tr><th>TASK</th><th>COMMITTEE</th><th>STATUS</th><th>PRIORITY</th><th>ASSIGNEES</th><th>DUE DATE</th><th>ACTIONS</th></tr></thead><tbody id="task-list-body"></tbody></table></div>
-                    </section>
-                    <section id="project-mode-content" class="project-mode-content hidden">
+                    </details>
+                    <details id="task-kanban-view" class="task-view-collapsible" open>
+                        <summary><strong>Kanban board</strong><span>Collapse or expand the task board</span></summary>
+                        <div class="task-view-collapsible-content"><div id="event-task-list" class="event-task-list"><div class="empty-state">Tasks appear here grouped by event and status.</div></div></div>
+                    </details>
+                    <details class="panel task-audit-panel">
+                        <summary><span><strong>Task change log</strong><small>Recent edits, resolutions, and deletions with the staff member and reason.</small></span></summary>
+                        <div class="table-wrap"><table><thead><tr><th>TIME</th><th>TASK</th><th>ACTION</th><th>STAFF MEMBER</th><th>REASON</th><th>CHANGES</th></tr></thead><tbody id="task-audit-body"><tr><td class="empty-cell" colspan="6">Loading task history…</td></tr></tbody></table></div>
+                    </details>
+                    <details id="task-list-view" class="panel task-list-view task-view-collapsible hidden" aria-label="Tasks in list view">
+                        <summary><strong>Task list</strong><span>Collapse or expand the task list</span></summary>
+                        <div class="task-view-collapsible-content"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>COMMITTEE</th><th>STATUS</th><th>PRIORITY</th><th>ASSIGNEES</th><th>DUE DATE</th><th>LAST PROGRESS UPDATE</th><th>ACTIONS</th></tr></thead><tbody id="task-list-body"></tbody></table></div></div>
+                    </details>
+                    <details id="project-mode-content" class="project-mode-content task-view-collapsible hidden">
+                        <summary><strong>Project workspaces</strong><span>Collapse or expand workspace boards</span></summary>
+                        <div class="task-view-collapsible-content">
                         <div class="welcome-row"><div><h2>Project workspaces</h2><p class="muted">Organize team work into workspaces, boards, groups, and trackable items.</p></div><span class="panel-tag">STAFF WORKSPACE</span></div>
                         <section class="project-toolbar panel" aria-label="Workspace and board controls">
                             <label><span>Workspace</span><select id="project-workspace-select" class="field"><option value="">Select workspace</option></select></label>
@@ -483,7 +521,8 @@
                                 <button class="button button-primary" type="submit">Add group</button><button class="button button-quiet" type="button" data-cancel-project-form>Cancel</button>
                             </form>
                             <div id="project-group-list" class="project-group-list"></div>
-                        </section>
+                            </div>
+                        </details>
                     </section>
                 </section>
 
