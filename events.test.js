@@ -131,6 +131,7 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(publicRoster.status, 200);
     assert.equal(publicRoster.body[0].nfc_uid, undefined);
     assert.equal((await request('/api/tasks?event_id=1', undefined, 'GET')).status, 401);
+    assert.equal((await request('/api/task-audit', undefined, 'GET')).status, 401);
     assert.equal((await request('/api/project-workspaces', undefined, 'GET')).status, 401);
     assert.equal((await request('/api/members', {
         name: 'Unauthenticated Member',
@@ -229,6 +230,7 @@ test('public members can read the roster; attendance and staff actions require a
     assert.deepEqual((await request('/api/tasks', undefined, 'GET')).body, []);
     const task = await request('/api/tasks', {
         event_id: event.body.id,
+        workspace_id: workspace.body.id,
         committee: 'Logistics',
         title: 'Prepare welcome table',
         priority: 'High',
@@ -251,6 +253,9 @@ test('public members can read the roster; attendance and staff actions require a
     const allTasks = await request('/api/tasks', undefined, 'GET');
     assert.equal(allTasks.status, 200);
     assert.equal(allTasks.body.find((item) => item.id === standaloneTask.body.id).event_id, null);
+    const workspaceTasks = await request(`/api/tasks?workspace_id=${workspace.body.id}`, undefined, 'GET');
+    assert.ok(workspaceTasks.body.some((item) => item.id === task.body.id));
+    assert.ok(!workspaceTasks.body.some((item) => item.id === standaloneTask.body.id));
     const assignedTasks = await request('/api/profile/tasks', undefined, 'GET');
     assert.ok(assignedTasks.body.some((item) => item.id === standaloneTask.body.id));
     assert.ok(assignedTasks.body.some((item) => item.id === task.body.id));
@@ -259,15 +264,20 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(taskDetails.status, 'Open');
     assert.deepEqual(taskDetails.assignees, ['TEST-002', 'TEST-EXEC']);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
+        status: 'Open'
+    }, 'PATCH')).status, 400);
+    assert.equal((await request(`/api/tasks/${task.body.id}`, {
         status: 'Waiting',
         priority: 'Medium'
     }, 'PATCH')).status, 400);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         progress: 50,
         priority: 'Medium',
-        deadline: '2026-10-14'
+        deadline: '2026-10-14',
+        reason: 'Adjusted the timeline after confirming venue access.'
     }, 'PATCH')).status, 200);
     assert.equal((await request(taskListUrl, undefined, 'GET')).body[0].deadline, '2026-10-14');
+    assert.equal((await request(taskListUrl, undefined, 'GET')).body[0].updated_by, 'Test Executive');
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         progress: 50,
         priority: 'Medium',
@@ -276,13 +286,15 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         progress: 50,
         priority: 'Medium',
-        deadline: ''
+        deadline: '',
+        reason: 'Removed the tentative deadline.'
     }, 'PATCH')).status, 200);
     assert.equal((await request(taskListUrl, undefined, 'GET')).body[0].deadline, null);
     await request(`/api/tasks/${task.body.id}`, {
         progress: 25,
         priority: 'High',
-        deadline: '2026-10-12'
+        deadline: '2026-10-12',
+        reason: 'Restored the original schedule.'
     }, 'PATCH');
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         title: 'Prepare the welcome table',
@@ -290,7 +302,8 @@ test('public members can read the roster; attendance and staff actions require a
         description: 'Arrange check-in supplies.',
         link_url: 'https://example.com/welcome',
         status: 'Complete',
-        assignees: ['TEST-002']
+        assignees: ['TEST-002'],
+        reason: 'The welcome area is ready and the task is complete.'
     }, 'PATCH')).status, 200);
     taskDetails = (await request(taskListUrl, undefined, 'GET')).body[0];
     assert.equal(taskDetails.title, 'Prepare the welcome table');
@@ -317,6 +330,40 @@ test('public members can read the roster; attendance and staff actions require a
         guild_id: 'TEST-002',
         password: 'test-officer-password'
     })).status, 200);
+    const officerCreatedTask = await request('/api/tasks', {
+        title: 'Collect team updates',
+        priority: 'Medium',
+        assignees: ['TEST-002']
+    });
+    assert.equal(officerCreatedTask.status, 201);
+    let officerTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === officerCreatedTask.body.id);
+    assert.equal(officerTask.committee, 'General');
+    assert.equal(officerTask.updated_by, 'Test Officer');
+    assert.equal((await request('/api/tasks', {
+        committee: 'Logistics',
+        title: 'Unauthorized committee assignment',
+        priority: 'Medium'
+    })).status, 403);
+    assert.equal((await request(`/api/tasks/${officerCreatedTask.body.id}`, {
+        committee: 'Logistics',
+        reason: 'Assign this work to logistics.'
+    }, 'PATCH')).status, 403);
+    assert.equal((await request(`/api/tasks/${officerCreatedTask.body.id}`, {
+        archived: true,
+        reason: 'The work is no longer active.'
+    }, 'PATCH')).status, 200);
+    assert.ok(!(await request('/api/tasks', undefined, 'GET')).body.some((item) => item.id === officerCreatedTask.body.id));
+    assert.ok((await request('/api/tasks?archived=true', undefined, 'GET')).body.some((item) => item.id === officerCreatedTask.body.id));
+    assert.equal((await request('/api/tasks?archived=maybe', undefined, 'GET')).status, 400);
+    assert.equal((await request(`/api/profile/tasks/${officerCreatedTask.body.id}/submission`, { submitted: true })).status, 409);
+    assert.equal((await request(`/api/tasks/${officerCreatedTask.body.id}`, {
+        archived: false,
+        reason: 'The team is ready to resume this task.'
+    }, 'PATCH')).status, 200);
+    officerTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === officerCreatedTask.body.id);
+    assert.equal(officerTask.updated_by, 'Test Officer');
     const officerTasks = await request('/api/profile/tasks', undefined, 'GET');
     assert.ok(officerTasks.body.some((item) => item.id === task.body.id && item.submitted === 0));
     const submissionUrl = `/api/profile/tasks/${task.body.id}/submission`;
@@ -324,9 +371,20 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(submission.status, 200);
     assert.equal(submission.body.points_delta, 1);
     assert.equal(submission.body.points, 1);
+    const officerProfile = await request('/api/profile', undefined, 'GET');
+    assert.equal(officerProfile.body.earned_points, 1);
+    assert.ok(officerProfile.body.points_activity.some((item) => item.source === 'Quest completed' && Number(item.points_delta) === 1));
     const repeatedSubmission = await request(submissionUrl, { submitted: true });
     assert.equal(repeatedSubmission.body.points_delta, 0);
     assert.equal((await request('/api/profile', undefined, 'GET')).body.profile.points, 1);
+    const taskBeforeDescriptionEdit = (await request(taskListUrl, undefined, 'GET')).body[0];
+    assert.equal((await request(`/api/tasks/${task.body.id}`, {
+        description: 'Updated by an officer after progress was recorded.',
+        reason: 'Clarified the task notes.'
+    }, 'PATCH')).status, 200);
+    const taskAfterDescriptionEdit = (await request(taskListUrl, undefined, 'GET')).body[0];
+    assert.equal(taskAfterDescriptionEdit.progress_updated_by, 'Test Executive');
+    assert.equal(taskAfterDescriptionEdit.progress_updated_at, taskBeforeDescriptionEdit.progress_updated_at);
     assert.equal((await request(`/api/profile/tasks/${standaloneTask.body.id}/submission`, { submitted: true })).status, 403);
     const undoSubmission = await request(submissionUrl, { submitted: false });
     assert.equal(undoSubmission.body.points_delta, -1);
@@ -362,8 +420,25 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(tasks.body[0].attachments.length, 2);
     assert.equal(tasks.body[0].subtasks.length, 1);
     assert.equal(tasks.body[0].subtasks[0].completed, 1);
-    assert.equal((await request(`/api/tasks/${task.body.id}`, undefined, 'DELETE')).status, 200);
+    assert.equal((await request(`/api/tasks/${task.body.id}`, undefined, 'DELETE')).status, 400);
+    assert.equal((await request(`/api/tasks/${task.body.id}`, {
+        reason: 'This task was created in error and has been superseded.'
+    }, 'DELETE')).status, 200);
     assert.deepEqual((await request(taskListUrl, undefined, 'GET')).body, []);
+    const taskAudit = await request('/api/task-audit', undefined, 'GET');
+    assert.equal(taskAudit.status, 200);
+    const deletedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) && entry.action === 'deleted');
+    assert.equal(deletedTaskLog.task_title, 'Prepare the welcome table');
+    assert.equal(deletedTaskLog.actor_id, 'TEST-EXEC');
+    assert.equal(deletedTaskLog.actor_name, 'Test Executive');
+    assert.equal(deletedTaskLog.reason, 'This task was created in error and has been superseded.');
+    const updatedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) &&
+        entry.action === 'updated' && entry.reason === 'Adjusted the timeline after confirming venue access.');
+    assert.equal(updatedTaskLog.actor_id, 'TEST-EXEC');
+    const resolvedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) && entry.action === 'resolved');
+    assert.equal(resolvedTaskLog.actor_id, 'TEST-EXEC');
+    assert.equal(resolvedTaskLog.reason, 'The welcome area is ready and the task is complete.');
+    assert.ok(JSON.parse(resolvedTaskLog.changes_json).some((change) => change.field === 'status' && change.after === 'Complete'));
 
     await request('/api/auth/logout', {});
     const reactorId = '11111111-1111-4111-8111-111111111111';
@@ -887,6 +962,32 @@ test('POS checkout applies role-restricted tabs, payments, stock changes, points
     assert.equal(summary.body.totals.net_sales_cents, 30800);
     assert.equal(summary.body.totals.production_cost_cents, 15500);
     assert.equal(summary.body.totals.profit_cents, 15300);
+    const memberSummary = await request('/api/pos/admin-summary?buyer_type=member', undefined, 'GET');
+    assert.equal(memberSummary.status, 200);
+    assert.equal(memberSummary.body.categories.length, 1);
+    assert.equal(memberSummary.body.categories[0].category, 'Apparel');
+    assert.equal(memberSummary.body.categories[0].quantity_sold, 2);
+    const walkInSummary = await request('/api/pos/admin-summary?buyer_type=walk-in', undefined, 'GET');
+    assert.equal(walkInSummary.status, 200);
+    assert.equal(walkInSummary.body.categories.reduce((total, category) => total + category.quantity_sold, 0), 3);
+    const walkInTimestamp = new Date(`${walkInOrder.body.created_at.replace(' ', 'T')}Z`);
+    const dateParts = new Intl.DateTimeFormat('sv-SE', {
+        timeZone: 'Asia/Manila',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).format(walkInTimestamp);
+    const datedWalkInSummary = await request(
+        `/api/pos/admin-summary?start_date=${dateParts}&end_date=${dateParts}&buyer_type=walk-in`,
+        undefined,
+        'GET'
+    );
+    assert.equal(datedWalkInSummary.status, 200);
+    assert.equal(datedWalkInSummary.body.categories.reduce((total, category) => total + category.quantity_sold, 0), 3);
+    assert.equal((await request('/api/pos/admin-summary?start_date=2999-01-01', undefined, 'GET')).body.categories.length, 0);
+    assert.equal((await request('/api/pos/admin-summary?start_date=2026-02-30', undefined, 'GET')).status, 400);
+    assert.equal((await request('/api/pos/admin-summary?buyer_type=unknown', undefined, 'GET')).status, 400);
+    assert.equal((await request('/api/pos/admin-summary?start_date=2026-12-02&end_date=2026-12-01', undefined, 'GET')).status, 400);
     assert.equal((await request(`/api/merch/${stickerProduct.body.id}`, {
         name: 'POS sticker pack',
         description: 'Category and cost snapshot test',
