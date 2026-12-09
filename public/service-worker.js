@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ncgg-dashboard-shell-v20';
+const CACHE_NAME = 'ncgg-dashboard-shell-v22';
 const APP_SHELL = [
     '/',
     '/index.html',
