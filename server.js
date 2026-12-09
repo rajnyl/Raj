@@ -299,6 +299,8 @@ async function initializeDatabase() {
             points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
             progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
             status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
+            workflow_status TEXT NOT NULL DEFAULT 'todo',
+            workflow_priority TEXT NOT NULL DEFAULT 'medium',
             link_url TEXT NOT NULL DEFAULT '',
             deadline DATE,
             created_by TEXT NOT NULL,
@@ -310,6 +312,17 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.event_tasks ADD CONSTRAINT event_tasks_event_id_fkey FOREIGN KEY (event_id) REFERENCES public.events(id) ON DELETE SET NULL');
         await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS deadline DATE');
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'Not started'");
+        await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS workflow_status TEXT NOT NULL DEFAULT 'todo'");
+        await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS workflow_priority TEXT NOT NULL DEFAULT 'medium'");
+        await pgPool.query(`UPDATE public.event_tasks
+            SET workflow_status = CASE
+                WHEN status = 'Complete' OR progress >= 100 THEN 'done'
+                WHEN status = 'Open' OR progress > 0 THEN 'in_progress'
+                ELSE 'todo' END
+            WHERE workflow_status = 'todo' AND (status IN ('Open', 'Complete') OR progress > 0)`);
+        await pgPool.query(`UPDATE public.event_tasks
+            SET workflow_priority = CASE priority WHEN 'Low' THEN 'low' WHEN 'High' THEN 'high' ELSE 'medium' END
+            WHERE workflow_priority = 'medium' AND priority IN ('Low', 'High')`);
         await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS points_reward INTEGER NOT NULL DEFAULT 1');
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE");
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT ''");
@@ -372,7 +385,44 @@ async function initializeDatabase() {
             created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`);
+        await pgPool.query('ALTER TABLE public.events ADD COLUMN IF NOT EXISTS workspace_id BIGINT REFERENCES public.project_workspaces(id) ON DELETE SET NULL');
         await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS workspace_id BIGINT REFERENCES public.project_workspaces(id) ON DELETE SET NULL');
+        await pgPool.query(`INSERT INTO public.project_workspaces (name, created_by)
+            SELECT committees.name, 'System migration'
+            FROM (
+                SELECT MIN(TRIM(committee)) AS name
+                FROM public.event_tasks
+                WHERE TRIM(committee) <> ''
+                GROUP BY LOWER(TRIM(committee))
+            ) committees
+            WHERE NOT EXISTS (
+                SELECT 1 FROM public.project_workspaces existing
+                WHERE LOWER(existing.name) = LOWER(committees.name)
+            )`);
+        await pgPool.query(`INSERT INTO public.project_workspaces (name, created_by)
+            SELECT 'General', 'System migration'
+            WHERE NOT EXISTS (SELECT 1 FROM public.project_workspaces WHERE LOWER(name) = 'general')`);
+        await pgPool.query(`UPDATE public.event_tasks task
+            SET workspace_id = (
+                SELECT workspace.id FROM public.project_workspaces workspace
+                WHERE LOWER(workspace.name) = LOWER(TRIM(task.committee))
+                ORDER BY workspace.id LIMIT 1
+            )
+            WHERE task.workspace_id IS NULL OR task.workspace_id <> (
+                SELECT workspace.id FROM public.project_workspaces workspace
+                WHERE LOWER(workspace.name) = LOWER(TRIM(task.committee))
+                ORDER BY workspace.id LIMIT 1
+            )`);
+        await pgPool.query(`UPDATE public.events event
+            SET workspace_id = inferred.workspace_id
+            FROM (
+                SELECT event_id, MIN(workspace_id) AS workspace_id
+                FROM public.event_tasks
+                WHERE event_id IS NOT NULL AND workspace_id IS NOT NULL
+                GROUP BY event_id
+                HAVING COUNT(DISTINCT workspace_id) = 1
+            ) inferred
+            WHERE event.id = inferred.event_id AND event.workspace_id IS NULL`);
         await pgPool.query(`CREATE TABLE IF NOT EXISTS project_boards (
             id BIGSERIAL PRIMARY KEY,
             workspace_id BIGINT NOT NULL REFERENCES project_workspaces(id) ON DELETE CASCADE,
@@ -406,6 +456,7 @@ async function initializeDatabase() {
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_project_groups_board ON public.project_groups(board_id, position, id)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_project_items_group ON public.project_items(group_id, position, id)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_event_tasks_workspace ON public.event_tasks(workspace_id)');
+        await pgPool.query('CREATE INDEX IF NOT EXISTS idx_events_workspace ON public.events(workspace_id)');
         await pgPool.query(`CREATE TABLE IF NOT EXISTS merch_items (
             id BIGSERIAL PRIMARY KEY,
             name TEXT NOT NULL,
@@ -624,6 +675,8 @@ async function initializeDatabase() {
             points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
             progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
             status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
+            workflow_status TEXT NOT NULL DEFAULT 'todo',
+            workflow_priority TEXT NOT NULL DEFAULT 'medium',
             link_url TEXT NOT NULL DEFAULT '',
             deadline TEXT,
             created_by TEXT NOT NULL,
@@ -633,6 +686,8 @@ async function initializeDatabase() {
         await ensureColumn('event_tasks', 'deadline', 'TEXT');
         await ensureColumn('event_tasks', 'status', "TEXT NOT NULL DEFAULT 'Not started'");
         await ensureColumn('event_tasks', 'points_reward', 'INTEGER NOT NULL DEFAULT 1');
+        await ensureColumn('event_tasks', 'workflow_status', "TEXT NOT NULL DEFAULT 'todo'");
+        await ensureColumn('event_tasks', 'workflow_priority', "TEXT NOT NULL DEFAULT 'medium'");
         const eventTaskColumns = await dbAll('PRAGMA table_info(event_tasks)');
         if (eventTaskColumns.find((column) => column.name === 'event_id')?.notnull) {
             const foreignKeysEnabled = Number((await dbGet('PRAGMA foreign_keys'))?.foreign_keys) === 1;
@@ -649,6 +704,8 @@ async function initializeDatabase() {
                 points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
                 progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
                 status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
+                workflow_status TEXT NOT NULL DEFAULT 'todo',
+                workflow_priority TEXT NOT NULL DEFAULT 'medium',
                 link_url TEXT NOT NULL DEFAULT '',
                 deadline TEXT,
                 created_by TEXT NOT NULL,
@@ -656,8 +713,8 @@ async function initializeDatabase() {
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )`);
                 await dbRun(`INSERT INTO event_tasks_updated
-                (id, event_id, committee, title, description, priority, points_reward, progress, status, link_url, deadline, created_by, created_at, updated_at)
-                SELECT id, event_id, committee, title, description, priority, points_reward, progress, status, link_url, deadline, created_by, created_at, updated_at
+                (id, event_id, committee, title, description, priority, points_reward, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at)
+                SELECT id, event_id, committee, title, description, priority, points_reward, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at
                     FROM event_tasks`);
                 await dbRun('DROP TABLE event_tasks');
                 await dbRun('ALTER TABLE event_tasks_updated RENAME TO event_tasks');
@@ -669,6 +726,15 @@ async function initializeDatabase() {
         await ensureColumn('event_tasks', 'updated_by', "TEXT NOT NULL DEFAULT ''");
         await ensureColumn('event_tasks', 'progress_updated_by', "TEXT NOT NULL DEFAULT ''");
         await ensureColumn('event_tasks', 'progress_updated_at', 'TEXT');
+        await dbRun(`UPDATE event_tasks
+            SET workflow_status = CASE
+                WHEN status = 'Complete' OR progress >= 100 THEN 'done'
+                WHEN status = 'Open' OR progress > 0 THEN 'in_progress'
+                ELSE 'todo' END
+            WHERE workflow_status = 'todo' AND (status IN ('Open', 'Complete') OR progress > 0)`);
+        await dbRun(`UPDATE event_tasks
+            SET workflow_priority = CASE priority WHEN 'Low' THEN 'low' WHEN 'High' THEN 'high' ELSE 'medium' END
+            WHERE workflow_priority = 'medium' AND priority IN ('Low', 'High')`);
         await dbRun("UPDATE event_tasks SET progress_updated_by = created_by, progress_updated_at = COALESCE(progress_updated_at, updated_at, created_at) WHERE progress_updated_by = '' OR progress_updated_at IS NULL");
         await dbRun("UPDATE event_tasks SET status = CASE WHEN progress >= 100 THEN 'Complete' WHEN progress > 0 THEN 'Open' ELSE 'Not started' END WHERE status = 'Not started' AND progress > 0");
         await dbRun(`CREATE TABLE IF NOT EXISTS event_task_assignees (
@@ -726,7 +792,46 @@ async function initializeDatabase() {
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`);
+        await ensureColumn('events', 'workspace_id', 'INTEGER REFERENCES project_workspaces(id) ON DELETE SET NULL');
         await ensureColumn('event_tasks', 'workspace_id', 'INTEGER REFERENCES project_workspaces(id) ON DELETE SET NULL');
+        await dbRun(`INSERT INTO project_workspaces (name, created_by)
+            SELECT committees.name, 'System migration'
+            FROM (
+                SELECT MIN(TRIM(committee)) AS name
+                FROM event_tasks
+                WHERE TRIM(committee) <> ''
+                GROUP BY LOWER(TRIM(committee))
+            ) committees
+            WHERE NOT EXISTS (
+                SELECT 1 FROM project_workspaces existing
+                WHERE LOWER(existing.name) = LOWER(committees.name)
+            )`);
+        await dbRun(`INSERT INTO project_workspaces (name, created_by)
+            SELECT 'General', 'System migration'
+            WHERE NOT EXISTS (SELECT 1 FROM project_workspaces WHERE LOWER(name) = 'general')`);
+        await dbRun(`UPDATE event_tasks
+            SET workspace_id = (
+                SELECT workspace.id FROM project_workspaces workspace
+                WHERE LOWER(workspace.name) = LOWER(TRIM(event_tasks.committee))
+                ORDER BY workspace.id LIMIT 1
+            )
+            WHERE workspace_id IS NULL OR workspace_id <> (
+                SELECT workspace.id FROM project_workspaces workspace
+                WHERE LOWER(workspace.name) = LOWER(TRIM(event_tasks.committee))
+                ORDER BY workspace.id LIMIT 1
+            )`);
+        await dbRun(`UPDATE events
+            SET workspace_id = (
+                SELECT MIN(task.workspace_id)
+                FROM event_tasks task
+                WHERE task.event_id = events.id AND task.workspace_id IS NOT NULL
+                GROUP BY task.event_id
+                HAVING COUNT(DISTINCT task.workspace_id) = 1
+            )
+            WHERE workspace_id IS NULL AND EXISTS (
+                SELECT 1 FROM event_tasks task
+                WHERE task.event_id = events.id AND task.workspace_id IS NOT NULL
+            )`);
         await dbRun(`CREATE TABLE IF NOT EXISTS project_boards (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             workspace_id INTEGER NOT NULL REFERENCES project_workspaces(id) ON DELETE CASCADE,
@@ -760,6 +865,7 @@ async function initializeDatabase() {
         await dbRun('CREATE INDEX IF NOT EXISTS idx_project_groups_board ON project_groups(board_id, position, id)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_project_items_group ON project_items(group_id, position, id)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_event_tasks_workspace ON event_tasks(workspace_id)');
+        await dbRun('CREATE INDEX IF NOT EXISTS idx_events_workspace ON events(workspace_id)');
         await ensureColumn('announcements', 'media_type', 'TEXT');
         await ensureColumn('announcements', 'media_filename', 'TEXT');
         await ensureColumn('announcements', 'media_data', 'TEXT');
@@ -917,6 +1023,12 @@ function isConstraintError(error) {
 
 function normalizeNfcUid(uid) {
     return String(uid || '').trim().replace(/^0x/i, '').replace(/[\s:-]/g, '').toUpperCase();
+}
+
+const UNASSIGNED_NFC_PREFIX = 'UNASSIGNED_';
+
+function isUnassignedNfcUid(uid) {
+    return typeof uid === 'string' && uid.startsWith(UNASSIGNED_NFC_PREFIX);
 }
 
 function normalizeGuildId(value) {
@@ -1213,7 +1325,7 @@ app.get('/api/profile/tasks', requireAuthenticatedAccount, async (req, res) => {
     try {
         const tasks = await dbAll(
             `SELECT t.id, t.event_id, e.name AS event_name, t.workspace_id, w.name AS workspace_name,
-                t.committee, t.title, t.description, t.priority, t.points_reward, t.progress, t.status,
+                t.committee, t.title, t.description, t.priority, t.workflow_priority, t.points_reward, t.progress, t.status, t.workflow_status,
                 t.deadline, t.link_url, t.created_by, t.created_at,
                 s.submitted_at IS NOT NULL AS submitted, s.points_awarded
              FROM event_tasks t
@@ -1225,7 +1337,12 @@ app.get('/api/profile/tasks', requireAuthenticatedAccount, async (req, res) => {
              ORDER BY CASE WHEN t.deadline IS NULL THEN 1 ELSE 0 END, t.deadline, t.id DESC`,
             [req.staff.custom_id]
         );
-        return res.json(tasks);
+        return res.json(tasks.map((task) => ({
+            ...task,
+            workflow_status: normalizeTaskWorkflowStatus(task.workflow_status) || workflowTaskStatusFromLegacy(task.status),
+            workflow_priority: normalizeTaskWorkflowPriority(task.workflow_priority) ||
+                (task.priority === 'Low' ? 'low' : task.priority === 'High' ? 'high' : 'medium')
+        })));
     } catch (error) {
         console.error('Could not load assigned tasks:', error.message);
         return res.status(500).json({ error: 'Could not load your assigned tasks.' });
@@ -1312,8 +1429,14 @@ app.get('/api/status', (_req, res) => {
 app.get('/api/members', optionalStaff, async (req, res) => {
     try {
         const members = await dbAll('SELECT nfc_uid, custom_id, name, role, points, tier FROM members ORDER BY LOWER(name)');
-        if (req.staff?.role === 'admin') return res.json(members);
-        return res.json(members.map(({ nfc_uid, ...member }) => member));
+        return res.json(members.map(({ nfc_uid, ...member }) => {
+            const hasNfcCard = !isUnassignedNfcUid(nfc_uid);
+            return {
+                ...member,
+                has_nfc_card: hasNfcCard,
+                ...(req.staff?.role === 'admin' ? { nfc_uid: hasNfcCard ? nfc_uid : null } : {})
+            };
+        }));
     } catch (error) {
         console.error('Could not list members:', error.message);
         res.status(500).json({ error: 'Could not load members.' });
@@ -1322,17 +1445,30 @@ app.get('/api/members', optionalStaff, async (req, res) => {
 
 app.post('/api/members', requireStaff, async (req, res) => {
     const { nfc_uid, custom_id, name, role, tier } = req.body || {};
+    if (nfc_uid !== undefined && nfc_uid !== null && typeof nfc_uid !== 'string') {
+        return res.status(400).json({ error: 'NFC card UID must be text when provided.' });
+    }
+    if (typeof nfc_uid === 'string' && nfc_uid.length > 128) {
+        return res.status(400).json({ error: 'NFC card UID must be 128 characters or fewer.' });
+    }
     if (role !== 'Member' && !['executive', 'admin'].includes(req.staff.role)) {
         return res.status(403).json({ error: 'Only executives can register officer or executive accounts.' });
     }
-    if (![nfc_uid, custom_id, name, role, tier].every((value) => typeof value === 'string' && value.trim())) {
-        return res.status(400).json({ error: 'Name, guild ID, role, and NFC card UID are required.' });
+    if (![custom_id, name, role, tier].every((value) => typeof value === 'string' && value.trim())) {
+        return res.status(400).json({ error: 'Name, guild ID, role, and tier are required.' });
     }
     if (!['Member', 'Officer', 'Executive'].includes(role) || !['VIP', 'Member Plus', 'Regular'].includes(tier)) {
         return res.status(400).json({ error: 'Choose a valid guild role and member tier.' });
     }
-    const normalizedUid = normalizeNfcUid(nfc_uid);
-    if (!normalizedUid) return res.status(400).json({ error: 'Enter a valid NFC card UID.' });
+    const hasProvidedUid = typeof nfc_uid === 'string' && Boolean(nfc_uid.trim());
+    const providedUid = hasProvidedUid ? normalizeNfcUid(nfc_uid) : '';
+    if (hasProvidedUid && !providedUid) {
+        return res.status(400).json({ error: 'Enter a valid NFC card UID or leave it blank.' });
+    }
+    if (providedUid.startsWith(UNASSIGNED_NFC_PREFIX)) {
+        return res.status(400).json({ error: 'That NFC UID is reserved for accounts without a linked card.' });
+    }
+    const normalizedUid = providedUid || `${UNASSIGNED_NFC_PREFIX}${crypto.randomBytes(16).toString('hex').toUpperCase()}`;
 
     try {
         await withWriteTransaction(async () => {
@@ -1347,7 +1483,11 @@ app.post('/api/members', requireStaff, async (req, res) => {
                 [normalizedUid, custom_id.trim().toUpperCase(), name.trim(), role, tier]
             );
         });
-        return res.status(201).json({ success: true, message: 'Member registered successfully.' });
+        return res.status(201).json({
+            success: true,
+            message: 'Member registered successfully.',
+            has_nfc_card: Boolean(providedUid)
+        });
     } catch (error) {
         if (isConstraintError(error)) {
             return res.status(409).json({ error: 'That NFC UID or Guild ID is already registered.' });
@@ -1357,11 +1497,45 @@ app.post('/api/members', requireStaff, async (req, res) => {
     }
 });
 
+app.patch('/api/members/:guildId', requireStaff, async (req, res) => {
+    const guildId = normalizeGuildId(req.params.guildId);
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    const role = req.body?.role;
+    const tier = req.body?.tier;
+    if (!guildId || guildId.length > 40 || !name || name.length > 100 ||
+        !['Member', 'Officer', 'Executive'].includes(role) ||
+        !['VIP', 'Member Plus', 'Regular'].includes(tier)) {
+        return res.status(400).json({ error: 'Enter a valid name, role, and member tier.' });
+    }
+
+    try {
+        const updated = await withWriteTransaction(async () => {
+            const target = await dbGet(
+                `SELECT nfc_uid, role FROM members WHERE UPPER(custom_id) = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
+                [guildId]
+            );
+            if (!target) return { error: 'No member or staff account has that guild ID.', status: 404 };
+            if (target.role === 'Admin') return { error: 'The administrator account cannot be edited here.', status: 403 };
+            if (role !== target.role && !['executive', 'admin'].includes(req.staff.role)) {
+                return { error: 'Only executives and administrators can change a member’s role.', status: 403 };
+            }
+            await dbRun('UPDATE members SET name = ?, role = ?, tier = ? WHERE nfc_uid = ?',
+                [name, role, tier, target.nfc_uid]);
+            return { success: true };
+        });
+        if (updated.error) return res.status(updated.status).json({ error: updated.error });
+        return res.json(updated);
+    } catch (error) {
+        console.error('Could not update member information:', error.message);
+        return res.status(500).json({ error: 'Could not update member information.' });
+    }
+});
+
 app.patch('/api/members/:guildId/nfc-card', requireStaff, requireRoles('admin'), async (req, res) => {
     const guildId = normalizeGuildId(req.params.guildId);
     const rawUid = req.body?.nfc_uid;
     const newUid = typeof rawUid === 'string' && rawUid.length <= 128 ? normalizeNfcUid(rawUid) : '';
-    if (!guildId || guildId.length > 40 || !newUid) {
+    if (!guildId || guildId.length > 40 || !newUid || newUid.startsWith(UNASSIGNED_NFC_PREFIX)) {
         return res.status(400).json({ error: 'Choose an account and enter a valid NFC card UID.' });
     }
 
@@ -1549,7 +1723,11 @@ app.post('/api/points/adjust', requireStaff, async (req, res) => {
 
 app.get('/api/events', async (_req, res) => {
     try {
-        res.json(await dbAll('SELECT id, name, event_date, points, closed_at FROM events ORDER BY event_date DESC, id DESC'));
+        res.json(await dbAll(`SELECT event.id, event.name, event.event_date, event.points, event.closed_at,
+                event.workspace_id, workspace.name AS workspace_name
+            FROM events event
+            LEFT JOIN project_workspaces workspace ON workspace.id = event.workspace_id
+            ORDER BY event.event_date DESC, event.id DESC`));
     } catch (error) {
         console.error('Could not list events:', error.message);
         res.status(500).json({ error: 'Could not load events.' });
@@ -2411,6 +2589,51 @@ app.post('/api/announcements', requireStaff, requireRoles('officer', 'executive'
 
 const taskStaffRoles = ['officer', 'executive', 'admin'];
 const attachmentTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+const taskWorkflowStatuses = new Set(['todo', 'in_progress', 'review', 'done', 'stuck']);
+const taskWorkflowPriorities = new Set(['low', 'medium', 'high', 'urgent']);
+
+function normalizeTaskWorkflowStatus(value) {
+    if (typeof value !== 'string') return null;
+    const normalized = value.trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const aliases = {
+        'not_started': 'todo',
+        'to_do': 'todo',
+        'open': 'in_progress',
+        'working_on_it': 'in_progress',
+        'in_review': 'review',
+        'complete': 'done',
+        'completed': 'done'
+    };
+    const status = aliases[normalized] || normalized;
+    return taskWorkflowStatuses.has(status) ? status : null;
+}
+
+function legacyTaskStatus(workflowStatus) {
+    return workflowStatus === 'todo' ? 'Not started'
+        : workflowStatus === 'done' ? 'Complete'
+            : 'Open';
+}
+
+function workflowTaskStatusFromLegacy(status) {
+    return status === 'Complete' ? 'done' : status === 'Open' ? 'in_progress' : 'todo';
+}
+
+function normalizeTaskWorkflowPriority(value) {
+    if (typeof value !== 'string') return null;
+    const normalized = value.trim().toLowerCase();
+    const priority = normalized === 'critical' ? 'urgent' : normalized;
+    return taskWorkflowPriorities.has(priority) ? priority : null;
+}
+
+function legacyTaskPriority(workflowPriority) {
+    return workflowPriority === 'low' ? 'Low'
+        : workflowPriority === 'medium' ? 'Medium'
+            : 'High';
+}
+
+function progressForWorkflowStatus(status) {
+    return status === 'todo' ? 0 : status === 'done' ? 100 : status === 'review' ? 75 : 50;
+}
 
 function normalizeTaskLink(value) {
     if (typeof value !== 'string' || !value.trim()) return '';
@@ -2424,6 +2647,25 @@ function normalizeTaskLink(value) {
 
 function validProjectName(value, limit = 100) {
     return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= limit;
+}
+
+async function findOrCreateCommitteeWorkspace(name, createdBy) {
+    const committeeName = name.trim();
+    const existing = await dbGet(
+        'SELECT id, name FROM project_workspaces WHERE LOWER(name) = LOWER(?) ORDER BY id LIMIT 1',
+        [committeeName]
+    );
+    if (existing) return existing;
+    const inserted = usesPostgres
+        ? await dbGet(
+            'INSERT INTO project_workspaces (name, created_by) VALUES (?, ?) RETURNING id',
+            [committeeName, createdBy]
+        )
+        : await dbRun(
+            'INSERT INTO project_workspaces (name, created_by) VALUES (?, ?)',
+            [committeeName, createdBy]
+        );
+    return { id: inserted.id || inserted.lastID, name: committeeName };
 }
 
 app.get('/api/project-workspaces', requireStaff, requireRoles(...taskStaffRoles), async (_req, res) => {
@@ -2659,8 +2901,8 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
         }
         const tasks = await dbAll(
             `SELECT t.id, t.event_id, e.name AS event_name, t.workspace_id, w.name AS workspace_name,
-                t.committee, t.title, t.description, t.priority, t.points_reward,
-                t.progress, t.status, t.deadline, t.link_url, t.created_by, t.created_at, t.updated_at,
+                t.committee, t.title, t.description, t.priority, t.workflow_priority, t.points_reward,
+                t.progress, t.status, t.workflow_status, t.deadline, t.link_url, t.created_by, t.created_at, t.updated_at,
                 t.updated_by, t.archived, t.progress_updated_by, t.progress_updated_at
              FROM event_tasks t LEFT JOIN events e ON e.id = t.event_id
              LEFT JOIN project_workspaces w ON w.id = t.workspace_id
@@ -2689,6 +2931,9 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
         );
         return res.json(tasks.map((task) => ({
             ...task,
+            workflow_status: normalizeTaskWorkflowStatus(task.workflow_status) || workflowTaskStatusFromLegacy(task.status),
+            workflow_priority: normalizeTaskWorkflowPriority(task.workflow_priority) ||
+                (task.priority === 'Low' ? 'low' : task.priority === 'High' ? 'high' : 'medium'),
             comments: comments.filter((comment) => String(comment.task_id) === String(task.id)),
             attachments: attachments.filter((attachment) => String(attachment.task_id) === String(task.id)),
             assignees: assignees.filter((assignee) => String(assignee.task_id) === String(task.id)).map((assignee) => assignee.guild_id),
@@ -2702,38 +2947,68 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
 
 app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
     const eventId = req.body?.event_id ? Number(req.body.event_id) : null;
-    const workspaceId = req.body?.workspace_id ? Number(req.body.workspace_id) : null;
+    let workspaceId = req.body?.workspace_id ? Number(req.body.workspace_id) : null;
     const canAssignCommittee = ['executive', 'admin'].includes(req.staff.role);
     const requestedCommittee = typeof req.body?.committee === 'string' ? req.body.committee.trim() : '';
-    if (!canAssignCommittee && requestedCommittee && requestedCommittee.toLowerCase() !== 'general') {
+    if (!canAssignCommittee && eventId === null && requestedCommittee && requestedCommittee.toLowerCase() !== 'general') {
         return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
     }
-    const committee = canAssignCommittee && requestedCommittee ? requestedCommittee : 'General';
+    let committee = canAssignCommittee && requestedCommittee ? requestedCommittee : 'General';
     const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
     const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
-    const priority = req.body?.priority;
+    const workflowPriority = normalizeTaskWorkflowPriority(req.body?.workflow_priority ?? req.body?.priority);
+    const priority = workflowPriority ? legacyTaskPriority(workflowPriority) : null;
     const pointsReward = req.body?.points_reward ?? 1;
-    const status = req.body?.status || (Number(req.body?.progress) >= 100 ? 'Complete' : Number(req.body?.progress) > 0 ? 'Open' : 'Not started');
+    const requestedStatus = req.body?.workflow_status ?? req.body?.status ??
+        (Number(req.body?.progress) >= 100 ? 'Complete' : Number(req.body?.progress) > 0 ? 'Open' : 'Not started');
+    const workflowStatus = normalizeTaskWorkflowStatus(requestedStatus);
+    const status = workflowStatus ? legacyTaskStatus(workflowStatus) : null;
     const linkUrl = normalizeTaskLink(req.body?.link_url);
-    const progress = status === 'Complete' ? 100 : status === 'Open' ? 50 : Number(req.body?.progress ?? 0);
+    const progress = workflowStatus ? progressForWorkflowStatus(workflowStatus) : Number(req.body?.progress ?? 0);
     const deadline = typeof req.body?.deadline === 'string' && req.body.deadline ? req.body.deadline : null;
     if ((eventId !== null && (!Number.isInteger(eventId) || eventId < 1)) ||
         (workspaceId !== null && (!Number.isInteger(workspaceId) || workspaceId < 1)) ||
         !Number.isSafeInteger(pointsReward) || pointsReward < 1 || pointsReward > 10000 ||
-        !committee || committee.length > 100 ||
+        requestedCommittee.length > 100 ||
         !title || title.length > 160 || description.length > 5000 ||
-        !['Low', 'Medium', 'High'].includes(priority) || !['Not started', 'Open', 'Complete'].includes(status) ||
+        !workflowPriority || !workflowStatus ||
         !Number.isInteger(progress) || progress < 0 || progress > 100 ||
         linkUrl === null || (linkUrl && linkUrl.length > 2000) || (deadline && !isValidDateString(deadline))) {
         return res.status(400).json({ error: 'Enter a valid event, committee, task title, priority, progress, deadline, description, and HTTP(S) link.' });
     }
     try {
-        if (eventId !== null && !await dbGet('SELECT id FROM events WHERE id = ?', [eventId])) {
-            return res.status(404).json({ error: 'Event not found.' });
+        if (eventId !== null) {
+            const event = await dbGet(
+                `SELECT event.workspace_id, workspace.name AS workspace_name
+                 FROM events event
+                 LEFT JOIN project_workspaces workspace ON workspace.id = event.workspace_id
+                 WHERE event.id = ?`,
+                [eventId]
+            );
+            if (!event) return res.status(404).json({ error: 'Event not found.' });
+            if (!event.workspace_id || !event.workspace_name) return res.status(409).json({ error: 'Assign this event to a committee before adding tasks.' });
+            if (workspaceId !== null && String(workspaceId) !== String(event.workspace_id)) {
+                return res.status(400).json({ error: 'The task committee must match its event committee.' });
+            }
+            workspaceId = Number(event.workspace_id);
+            committee = event.workspace_name;
+        } else if (workspaceId !== null) {
+            const workspace = await dbGet('SELECT id, name FROM project_workspaces WHERE id = ?', [workspaceId]);
+            if (!workspace) return res.status(404).json({ error: 'Committee not found.' });
+            if (!canAssignCommittee && workspace.name.toLowerCase() !== 'general') {
+                return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
+            }
+            if (requestedCommittee && canAssignCommittee && requestedCommittee.toLowerCase() !== workspace.name.toLowerCase()) {
+                return res.status(400).json({ error: 'Task committee must match the selected workspace.' });
+            }
+            committee = workspace.name;
+        } else {
+            const requestedWorkspaceName = canAssignCommittee && requestedCommittee ? requestedCommittee : 'General';
+            const workspace = await findOrCreateCommitteeWorkspace(requestedWorkspaceName, req.staff.name);
+            workspaceId = Number(workspace.id);
+            committee = workspace.name;
         }
-        if (workspaceId !== null && !await dbGet('SELECT id FROM project_workspaces WHERE id = ?', [workspaceId])) {
-            return res.status(404).json({ error: 'Workspace not found.' });
-        }
+        if (!committee || committee.length > 100) return res.status(400).json({ error: 'Choose a valid committee.' });
         const guildIds = req.body?.assignees ?? [];
         if (!Array.isArray(guildIds) || guildIds.length > 20 || guildIds.some((guildId) => typeof guildId !== 'string' || !guildId.trim() || guildId.length > 40) ||
             new Set(guildIds.map((guildId) => guildId.toUpperCase())).size !== guildIds.length) {
@@ -2750,15 +3025,15 @@ app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req
             let inserted;
             if (usesPostgres) {
                 inserted = await dbGet(
-                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id`,
-                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
+                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, workflow_priority, points_reward, progress, status, workflow_status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) RETURNING id`,
+                    [eventId, workspaceId, committee, title, description, priority, workflowPriority, pointsReward, progress, status, workflowStatus, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
                 );
             } else {
                 inserted = await dbRun(
-                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, points_reward, progress, status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
-                    [eventId, workspaceId, committee, title, description, priority, pointsReward, progress, status, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
+                    `INSERT INTO event_tasks (event_id, workspace_id, committee, title, description, priority, workflow_priority, points_reward, progress, status, workflow_status, deadline, link_url, created_by, updated_by, progress_updated_by, progress_updated_at)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+                    [eventId, workspaceId, committee, title, description, priority, workflowPriority, pointsReward, progress, status, workflowStatus, deadline, linkUrl, req.staff.name, req.staff.name, req.staff.name]
                 );
             }
             const id = inserted.id || inserted.lastID;
@@ -2780,19 +3055,76 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
     const reason = typeof body.reason === 'string' ? body.reason.trim() : '';
     if (!Number.isInteger(taskId) || taskId < 1) return res.status(400).json({ error: 'Provide a valid task ID.' });
     if (!reason || reason.length > 500) return res.status(400).json({ error: 'Enter a reason for changing this task (up to 500 characters).' });
-    const changes = [];
-    const values = [];
-    const set = (column, value) => { changes.push(`${column} = ?`); values.push(value); };
-    if (Object.hasOwn(body, 'title')) {
-        if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 160) return res.status(400).json({ error: 'Task title is required and must be at most 160 characters.' });
-        set('title', body.title.trim());
+    const taskContext = await dbGet(
+        'SELECT id, event_id, workspace_id, committee FROM event_tasks WHERE id = ?',
+        [taskId]
+    );
+    if (!taskContext) return res.status(404).json({ error: 'Task not found.' });
+    let targetEventId = taskContext.event_id === null ? null : Number(taskContext.event_id);
+    if (Object.hasOwn(body, 'event_id')) {
+        targetEventId = body.event_id === '' || body.event_id === null ? null : Number(body.event_id);
+        if (targetEventId !== null && (!Number.isInteger(targetEventId) || targetEventId < 1)) {
+            return res.status(400).json({ error: 'Choose a valid event.' });
+        }
     }
-    if (Object.hasOwn(body, 'committee')) {
+    let targetWorkspaceId = taskContext.workspace_id === null ? null : Number(taskContext.workspace_id);
+    if (Object.hasOwn(body, 'workspace_id')) {
+        targetWorkspaceId = body.workspace_id === '' || body.workspace_id === null ? null : Number(body.workspace_id);
+        if (targetWorkspaceId !== null && (!Number.isInteger(targetWorkspaceId) || targetWorkspaceId < 1)) {
+            return res.status(400).json({ error: 'Choose a valid committee.' });
+        }
+    }
+    let targetWorkspace = null;
+    if (targetEventId !== null) {
+        const event = await dbGet(
+            'SELECT workspace_id FROM events WHERE id = ?',
+            [targetEventId]
+        );
+        if (!event) return res.status(404).json({ error: 'Event not found.' });
+        if (!event.workspace_id) return res.status(409).json({ error: 'Assign this event to a committee before moving tasks into it.' });
+        if (Object.hasOwn(body, 'workspace_id') && targetWorkspaceId !== null && String(targetWorkspaceId) !== String(event.workspace_id)) {
+            return res.status(400).json({ error: 'The task committee must match its event committee.' });
+        }
+        targetWorkspaceId = Number(event.workspace_id);
+        targetWorkspace = await dbGet('SELECT id, name FROM project_workspaces WHERE id = ?', [targetWorkspaceId]);
+    } else if (Object.hasOwn(body, 'committee')) {
         if (!['executive', 'admin'].includes(req.staff.role)) {
             return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
         }
-        if (typeof body.committee !== 'string' || !body.committee.trim() || body.committee.trim().length > 100) return res.status(400).json({ error: 'Committee is required and must be at most 100 characters.' });
-        set('committee', body.committee.trim());
+        if (typeof body.committee !== 'string' || !body.committee.trim() || body.committee.trim().length > 100) {
+            return res.status(400).json({ error: 'Committee is required and must be at most 100 characters.' });
+        }
+        targetWorkspace = await findOrCreateCommitteeWorkspace(body.committee.trim(), req.staff.name);
+        targetWorkspaceId = Number(targetWorkspace.id);
+    } else if (targetWorkspaceId !== null) {
+        targetWorkspace = await dbGet('SELECT id, name FROM project_workspaces WHERE id = ?', [targetWorkspaceId]);
+    } else {
+        targetWorkspace = await findOrCreateCommitteeWorkspace('General', req.staff.name);
+        targetWorkspaceId = Number(targetWorkspace.id);
+    }
+    if (!targetWorkspace) return res.status(404).json({ error: 'Committee not found.' });
+    const canAssignCommittee = ['executive', 'admin'].includes(req.staff.role);
+    const isChangingCommittee = String(targetWorkspaceId) !== String(taskContext.workspace_id);
+    const isRemovingEvent = taskContext.event_id !== null && targetEventId === null;
+    if (!targetEventId && !canAssignCommittee && targetWorkspace.name.toLowerCase() !== 'general' &&
+        (isChangingCommittee || isRemovingEvent)) {
+        return res.status(403).json({ error: 'Only executives and administrators can assign tasks to committees.' });
+    }
+    if (Object.hasOwn(body, 'committee') && targetEventId &&
+        typeof body.committee === 'string' && body.committee.trim().toLowerCase() !== targetWorkspace.name.toLowerCase()) {
+        return res.status(400).json({ error: 'Task committee must match its event committee.' });
+    }
+    const changes = [];
+    const values = [];
+    const set = (column, value) => { changes.push(`${column} = ?`); values.push(value); };
+    if (Object.hasOwn(body, 'event_id')) set('event_id', targetEventId);
+    if (Object.hasOwn(body, 'workspace_id') || Object.hasOwn(body, 'event_id') || Object.hasOwn(body, 'committee')) {
+        set('workspace_id', targetWorkspaceId);
+        set('committee', targetWorkspace.name);
+    }
+    if (Object.hasOwn(body, 'title')) {
+        if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 160) return res.status(400).json({ error: 'Task title is required and must be at most 160 characters.' });
+        set('title', body.title.trim());
     }
     if (Object.hasOwn(body, 'archived')) {
         if (typeof body.archived !== 'boolean') return res.status(400).json({ error: 'Choose whether this task is archived.' });
@@ -2808,19 +3140,13 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         }
         set('points_reward', body.points_reward);
     }
-    if (Object.hasOwn(body, 'workspace_id')) {
-        const workspaceId = body.workspace_id === '' || body.workspace_id === null ? null : Number(body.workspace_id);
-        if (workspaceId !== null && (!Number.isInteger(workspaceId) || workspaceId < 1)) {
-            return res.status(400).json({ error: 'Choose a valid workspace.' });
-        }
-        if (workspaceId !== null && !await dbGet('SELECT id FROM project_workspaces WHERE id = ?', [workspaceId])) {
-            return res.status(404).json({ error: 'Workspace not found.' });
-        }
-        set('workspace_id', workspaceId);
-    }
-    if (Object.hasOwn(body, 'priority')) {
-        if (!['Low', 'Medium', 'High'].includes(body.priority)) return res.status(400).json({ error: 'Choose a valid task priority.' });
-        set('priority', body.priority);
+    if (Object.hasOwn(body, 'priority') || Object.hasOwn(body, 'workflow_priority')) {
+        const workflowPriority = normalizeTaskWorkflowPriority(
+            Object.hasOwn(body, 'workflow_priority') ? body.workflow_priority : body.priority
+        );
+        if (!workflowPriority) return res.status(400).json({ error: 'Choose a valid task priority.' });
+        set('priority', legacyTaskPriority(workflowPriority));
+        set('workflow_priority', workflowPriority);
     }
     if (Object.hasOwn(body, 'deadline')) {
         const deadline = typeof body.deadline === 'string' && body.deadline ? body.deadline : null;
@@ -2832,12 +3158,14 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         if (linkUrl === null || linkUrl.length > 2000) return res.status(400).json({ error: 'Enter a valid HTTP(S) task link.' });
         set('link_url', linkUrl);
     }
-    if (Object.hasOwn(body, 'status') || Object.hasOwn(body, 'progress')) {
-        const status = body.status || (Number(body.progress) >= 100 ? 'Complete' : Number(body.progress) > 0 ? 'Open' : 'Not started');
-        if (!['Not started', 'Open', 'Complete'].includes(status)) return res.status(400).json({ error: 'Choose Not started, Open, or Complete.' });
-        const progress = status === 'Complete' ? 100 : status === 'Open' ? 50 : 0;
-        set('status', status);
-        set('progress', progress);
+    if (Object.hasOwn(body, 'status') || Object.hasOwn(body, 'workflow_status') || Object.hasOwn(body, 'progress')) {
+        const requestedStatus = body.workflow_status ?? body.status ??
+            (Number(body.progress) >= 100 ? 'Complete' : Number(body.progress) > 0 ? 'Open' : 'Not started');
+        const workflowStatus = normalizeTaskWorkflowStatus(requestedStatus);
+        if (!workflowStatus) return res.status(400).json({ error: 'Choose a valid task status.' });
+        set('status', legacyTaskStatus(workflowStatus));
+        set('workflow_status', workflowStatus);
+        set('progress', progressForWorkflowStatus(workflowStatus));
         changes.push('progress_updated_by = ?');
         values.push(req.staff.name);
         changes.push('progress_updated_at = CURRENT_TIMESTAMP');
@@ -2859,7 +3187,7 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
     try {
         await withWriteTransaction(async () => {
             const task = await dbGet(
-                `SELECT id, title, committee, description, priority, points_reward, progress, status,
+                `SELECT id, event_id, title, committee, description, priority, workflow_priority, points_reward, progress, status, workflow_status,
                     workspace_id, deadline, link_url, archived, updated_by,
                     progress_updated_by, progress_updated_at
                  FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
@@ -2884,13 +3212,13 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
                 }
             }
             const updatedTask = await dbGet(
-                `SELECT title, committee, description, priority, points_reward, progress, status,
+                `SELECT event_id, title, committee, description, priority, workflow_priority, points_reward, progress, status, workflow_status,
                     workspace_id, deadline, link_url, archived, updated_by,
                     progress_updated_by, progress_updated_at FROM event_tasks WHERE id = ?`,
                 [taskId]
             );
             const auditChanges = [];
-            for (const field of ['title', 'committee', 'description', 'priority', 'points_reward', 'progress', 'status', 'workspace_id', 'deadline', 'link_url', 'archived']) {
+            for (const field of ['title', 'committee', 'description', 'priority', 'workflow_priority', 'points_reward', 'progress', 'status', 'workflow_status', 'event_id', 'workspace_id', 'deadline', 'link_url', 'archived']) {
                 const before = task[field] instanceof Date ? task[field].toISOString() : task[field] ?? null;
                 const after = updatedTask[field] instanceof Date ? updatedTask[field].toISOString() : updatedTask[field] ?? null;
                 if (JSON.stringify(before) !== JSON.stringify(after)) auditChanges.push({ field, before, after });
@@ -2905,7 +3233,7 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
                 }
             }
             if (auditChanges.length) {
-                const action = task.status !== 'Complete' && updatedTask.status === 'Complete' ? 'resolved' : 'updated';
+                const action = task.workflow_status !== 'done' && updatedTask.workflow_status === 'done' ? 'resolved' : 'updated';
                 await dbRun(
                     `INSERT INTO event_task_audit_logs
                         (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
@@ -3073,28 +3401,87 @@ app.get('/api/tasks/:taskId/attachments/:attachmentId', requireStaff, requireRol
 
 app.post('/api/events', requireStaff, async (req, res) => {
     const { name, event_date, points } = req.body || {};
+    const requestedWorkspaceId = req.body?.workspace_id ? Number(req.body.workspace_id) : null;
     if (typeof name !== 'string' || !name.trim() || typeof event_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(event_date) || !Number.isInteger(Number(points)) || Number(points) < 1) {
         return res.status(400).json({ error: 'Enter an event name, valid date, and positive whole-number points.' });
     }
+    if (requestedWorkspaceId !== null && (!Number.isInteger(requestedWorkspaceId) || requestedWorkspaceId < 1)) {
+        return res.status(400).json({ error: 'Choose a valid committee.' });
+    }
 
     try {
+        let workspaceId = requestedWorkspaceId;
+        if (workspaceId === null) {
+            const general = await dbGet("SELECT id FROM project_workspaces WHERE LOWER(name) = 'general' ORDER BY id LIMIT 1");
+            workspaceId = general?.id;
+        }
+        if (!workspaceId || !await dbGet('SELECT id FROM project_workspaces WHERE id = ?', [workspaceId])) {
+            return res.status(400).json({ error: 'Choose a committee before creating an event.' });
+        }
         const result = await withWriteTransaction(async () => {
             if (usesPostgres) {
                 return dbGet(
-                    'INSERT INTO events (name, event_date, points) VALUES (?, ?, ?) RETURNING id',
-                    [name.trim(), event_date, Number(points)]
+                    'INSERT INTO events (name, event_date, points, workspace_id) VALUES (?, ?, ?, ?) RETURNING id',
+                    [name.trim(), event_date, Number(points), workspaceId]
                 );
             }
             const inserted = await dbRun(
-                'INSERT INTO events (name, event_date, points) VALUES (?, ?, ?)',
-                [name.trim(), event_date, Number(points)]
+                'INSERT INTO events (name, event_date, points, workspace_id) VALUES (?, ?, ?, ?)',
+                [name.trim(), event_date, Number(points), workspaceId]
             );
             return { id: inserted.lastID };
         });
-        return res.status(201).json({ success: true, id: result.id });
+        return res.status(201).json({ success: true, id: result.id, workspace_id: workspaceId });
     } catch (error) {
         console.error('Could not create event:', error.message);
         return res.status(500).json({ error: 'Could not create event.' });
+    }
+});
+
+app.patch('/api/events/:id', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
+    const eventId = Number(req.params.id);
+    const workspaceId = Number(req.body?.workspace_id);
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    if (!Number.isInteger(eventId) || eventId < 1) return res.status(400).json({ error: 'Invalid event ID.' });
+    if (!Number.isInteger(workspaceId) || workspaceId < 1) return res.status(400).json({ error: 'Choose a valid committee.' });
+    if (!reason || reason.length > 500) return res.status(400).json({ error: 'Enter a reason of 1 to 500 characters.' });
+
+    try {
+        const workspace = await dbGet('SELECT id, name FROM project_workspaces WHERE id = ?', [workspaceId]);
+        if (!workspace) return res.status(404).json({ error: 'Committee not found.' });
+        const updated = await withWriteTransaction(async () => {
+            const event = await dbGet('SELECT id, workspace_id FROM events WHERE id = ?', [eventId]);
+            if (!event) return false;
+            if (Number(event.workspace_id) === workspaceId) return true;
+            const tasks = await dbAll(
+                'SELECT id, title, committee, workspace_id FROM event_tasks WHERE event_id = ?',
+                [eventId]
+            );
+            await dbRun('UPDATE events SET workspace_id = ? WHERE id = ?', [workspaceId, eventId]);
+            for (const task of tasks) {
+                const changes = [];
+                if (String(task.workspace_id) !== String(workspaceId)) {
+                    changes.push({ field: 'committee', from: task.committee, to: workspace.name });
+                    await dbRun(
+                        `UPDATE event_tasks SET workspace_id = ?, committee = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                         WHERE id = ?`,
+                        [workspaceId, workspace.name, req.staff.name, task.id]
+                    );
+                    await dbRun(
+                        `INSERT INTO event_task_audit_logs
+                            (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
+                         VALUES (?, ?, 'updated', ?, ?, ?, ?, ?)`,
+                        [task.id, task.title, req.staff.custom_id, req.staff.name, req.staff.role, reason, JSON.stringify(changes)]
+                    );
+                }
+            }
+            return true;
+        });
+        if (!updated) return res.status(404).json({ error: 'Event not found.' });
+        return res.json({ success: true, workspace_id: workspaceId });
+    } catch (error) {
+        console.error('Could not assign event committee:', error.message);
+        return res.status(500).json({ error: 'Could not assign this event to the committee.' });
     }
 });
 
