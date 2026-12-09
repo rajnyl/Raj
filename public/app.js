@@ -1875,9 +1875,10 @@ function renderMembers() {
     const uidCell = (member) => currentView === 'admin'
         ? `<td>${member.has_nfc_card !== false && member.nfc_uid ? `<span class="uid-text" title="${escapeHtml(member.nfc_uid)}">${escapeHtml(member.nfc_uid)}</span>` : '<span class="role-pill">Not linked</span>'}</td>`
         : '';
-    const editButton = (member) => member.role === 'Admin'
-        ? '<td>—</td>'
-        : `<td><button class="button button-secondary member-edit-button" type="button" data-edit-member="${escapeHtml(member.custom_id)}">Edit</button></td>`;
+    const canEditMembers = ['executive', 'admin'].includes(currentView);
+    const editButton = (member) => canEditMembers && member.role !== 'Admin'
+        ? `<td><button class="button button-secondary member-edit-button" type="button" data-edit-member="${escapeHtml(member.custom_id)}">Edit</button></td>`
+        : '<td>—</td>';
     const memberColumnCount = currentView === 'admin' ? 6 : 5;
     document.getElementById('members-table-body').innerHTML = regularMembers.length ? regularMembers.map((member) => `
         <tr>
@@ -2548,17 +2549,14 @@ function updateMemberEditTierVisibility() {
 
 function openMemberEditor(guildId) {
     const member = members.find((item) => item.custom_id === guildId);
-    if (!member || member.role === 'Admin') {
+    if (!['executive', 'admin'].includes(currentView) || !member || member.role === 'Admin') {
         showToast('This account cannot be edited here.', true);
         return;
     }
-    const canChangeRole = ['executive', 'admin'].includes(currentView);
     document.getElementById('member-edit-guild-id').value = member.custom_id;
     document.getElementById('member-edit-guild-id-display').value = member.custom_id;
     document.getElementById('member-edit-name').value = member.name;
     document.getElementById('member-edit-role').value = member.role;
-    document.getElementById('member-edit-role').disabled = !canChangeRole;
-    document.getElementById('member-edit-role-hint').classList.toggle('hidden', canChangeRole);
     document.getElementById('member-edit-tier').value =
         ['VIP', 'Member Plus', 'Regular'].includes(member.tier) ? member.tier : 'Regular';
     updateMemberEditTierVisibility();
@@ -2584,6 +2582,7 @@ document.getElementById('member-edit-form').addEventListener('submit', async (ev
     event.preventDefault();
     const guildId = document.getElementById('member-edit-guild-id').value;
     const payload = {
+        custom_id: document.getElementById('member-edit-guild-id-display').value.trim().toUpperCase(),
         name: document.getElementById('member-edit-name').value.trim(),
         role: document.getElementById('member-edit-role').value,
         tier: document.getElementById('member-edit-tier').value
