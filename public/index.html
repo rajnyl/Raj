@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20261208-linear-ui-status-reason">
+    <link rel="stylesheet" href="/styles.css?v=20261210-officer-points-hidden">
     <script src="/offline-store.js" defer></script>
-    <script src="/app.js?v=20261208-linear-ui-status-reason" defer></script>
+    <script src="/app.js?v=20261210-officer-points-hidden" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
@@ -45,7 +45,7 @@
                 <button class="nav-item" id="nav-tab-merch" role="tab" aria-controls="tab-merch" aria-selected="false" tabindex="-1" data-target="tab-merch"><span class="nav-icon" aria-hidden="true">▣</span>Merch store</button>
                 <button class="nav-item staff-only hidden" id="nav-tab-members" role="tab" aria-controls="tab-members" aria-selected="false" tabindex="-1" data-target="tab-members"><span class="nav-icon" aria-hidden="true">♙</span>Member database</button>
                 <button class="nav-item staff-only hidden" id="nav-tab-events" role="tab" aria-controls="tab-events" aria-selected="false" tabindex="-1" data-target="tab-events"><span class="nav-icon" aria-hidden="true">▦</span>Event management</button>
-                <button class="nav-item staff-only hidden" id="nav-tab-points" role="tab" aria-controls="tab-points" aria-selected="false" tabindex="-1" data-target="tab-points"><span class="nav-icon" aria-hidden="true">±</span>Points adjustment</button>
+                <button class="nav-item executive-only hidden" id="nav-tab-points" role="tab" aria-controls="tab-points" aria-selected="false" tabindex="-1" data-target="tab-points"><span class="nav-icon" aria-hidden="true">±</span>Points adjustment</button>
                 <button class="nav-item" id="nav-tab-announcements" role="tab" aria-controls="tab-announcements" aria-selected="false" tabindex="-1" data-target="tab-announcements"><span class="nav-icon" aria-hidden="true">▤</span>Announcements</button>
                 <button class="nav-item task-staff-only hidden" id="nav-tab-tasks" role="tab" aria-controls="tab-tasks" aria-selected="false" tabindex="-1" data-target="tab-tasks"><span class="nav-icon" aria-hidden="true">☑</span>Operations &amp; Tasks</button>
                 <button class="nav-item admin-only hidden" id="nav-tab-admin" role="tab" aria-controls="tab-admin" aria-selected="false" tabindex="-1" data-target="tab-admin"><span class="nav-icon" aria-hidden="true">⚙</span>Admin</button>
@@ -71,7 +71,7 @@
                 <section id="tab-dashboard" class="tab-content" role="tabpanel" aria-labelledby="nav-tab-dashboard" tabindex="0">
                     <div class="welcome-row">
                         <div><h2>Your guild at a glance</h2><p class="muted">Members, events, attendance, and quest points in one place.</p></div>
-                        <div class="welcome-actions"><button class="button button-primary staff-only hidden" data-open-tab="tab-members">＋ Add member</button><button class="button button-secondary staff-only hidden" data-open-tab="tab-points">± Adjust points</button></div>
+                        <div class="welcome-actions"><button class="button button-primary staff-only hidden" data-open-tab="tab-members">＋ Add member</button><button class="button button-secondary executive-only hidden" data-open-tab="tab-points">± Adjust points</button></div>
                     </div>
                     <div class="stats-grid dashboard-stats">
                         <article class="stat-card dashboard-stat-card"><span class="stat-label">TOTAL MEMBERS</span><strong id="stat-members">0</strong><span class="stat-foot" id="stat-member-breakdown">Registered members (staff shown separately)</span></article>
@@ -363,7 +363,7 @@
                 </section>
 
                 <section id="tab-points" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-points" tabindex="0">
-                    <div class="welcome-row"><div><h2>Manual point adjustment</h2><p class="muted">Officers, Executives, and the administrator can award or deduct points with a required reason.</p></div><span class="panel-tag">STAFF ONLY</span></div>
+                    <div class="welcome-row"><div><h2>Manual point adjustment</h2><p class="muted">Executives and the administrator can award or deduct points with a required reason.</p></div><span class="panel-tag">EXECUTIVE ONLY</span></div>
                     <div class="management-grid points-grid">
                         <section class="panel form-panel">
                             <div class="panel-heading"><div><h2>Adjust a member's points</h2><p class="muted">Every change is recorded in the points history.</p></div></div>
