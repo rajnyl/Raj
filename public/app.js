@@ -1479,6 +1479,7 @@ function renderTaskInspector() {
                 <h2>Item details</h2><p class="muted">Update fields, share progress, and coordinate the team.</p></div>
             <button class="task-inspector-close" type="button" data-inspector-close aria-label="Close task details">×</button>
         </header>
+        <div class="task-inspector-scroll">
         <form id="task-inspector-edit-form" class="task-inspector-edit-form">
             <label class="task-inspector-title-label">ITEM TITLE<input id="task-inspector-title-input" class="field" name="title" maxlength="160" required value="${escapeHtml(task.title)}"></label>
             <div class="task-inspector-field-grid">
@@ -1521,6 +1522,7 @@ function renderTaskInspector() {
             ${attachmentRows || (!task.link_url ? '<p class="muted">No files attached.</p>' : '')}
             <form class="task-inspector-upload-form" data-inspector-upload="${Number(task.id)}"><input class="field" type="file" name="files" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/gif,.gif,image/webp,.webp" multiple required><small>PDF or image · up to 5 MB each</small><button class="button button-quiet" type="submit">Upload files</button></form>
         </section>
+        </div>
         <footer class="task-inspector-footer">
             <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete item</button>
             <button class="button button-quiet" type="button" data-toggle-task-archive="${Number(task.id)}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore' : 'Archive'}</button>
@@ -4749,6 +4751,12 @@ function openRepositoryPreview(url, title = 'Repository preview') {
     document.getElementById('repo-preview-dialog').showModal();
 }
 
+function closeRepositoryPreview() {
+    const dialog = document.getElementById('repo-preview-dialog');
+    document.getElementById('repo-preview-frame').src = 'about:blank';
+    if (dialog.open) dialog.close();
+}
+
 document.querySelectorAll('.repository-tab').forEach((button) => {
     button.addEventListener('click', () => {
         repositoryTab = button.dataset.repoTab;
@@ -4889,7 +4897,5 @@ document.getElementById('reimbursement-table-body').addEventListener('change', a
     }
 });
 
-document.getElementById('repo-preview-close').addEventListener('click', () => {
-    document.getElementById('repo-preview-frame').src = 'about:blank';
-    document.getElementById('repo-preview-dialog').close();
-});
+document.getElementById('repo-preview-close').addEventListener('click', closeRepositoryPreview);
+document.getElementById('repo-preview-dialog').addEventListener('cancel', closeRepositoryPreview);
