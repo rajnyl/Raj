@@ -558,6 +558,37 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.merch_order_payments ADD COLUMN IF NOT EXISTS payment_channel TEXT');
         await pgPool.query('ALTER TABLE public.merch_order_payments ADD COLUMN IF NOT EXISTS reference_number TEXT');
         await pgPool.query('UPDATE public.merch_order_payments SET payment_channel = payment_method WHERE payment_channel IS NULL');
+        await pgPool.query(`CREATE TABLE IF NOT EXISTS template_repository (
+            id BIGSERIAL PRIMARY KEY,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL CHECK (category IN ('Proposals & Letters', 'Finance & Liquidation', 'Pubmats & Branding', 'Event Operations')),
+            resource_type TEXT NOT NULL CHECK (resource_type IN ('doc', 'sheet', 'slide', 'form', 'folder', 'file')),
+            source_url TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            preview_url TEXT NOT NULL,
+            copy_url TEXT NOT NULL DEFAULT '',
+            download_url TEXT NOT NULL DEFAULT '',
+            created_by_uid TEXT NOT NULL REFERENCES members(nfc_uid),
+            created_by_name TEXT NOT NULL,
+            created_by_role TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await pgPool.query(`CREATE TABLE IF NOT EXISTS reimbursement_claims (
+            id BIGSERIAL PRIMARY KEY,
+            purpose TEXT NOT NULL,
+            expense_category TEXT NOT NULL CHECK (expense_category IN ('Printing & Supplies', 'Tournament Logistics', 'Food & Refreshments', 'Transport', 'Tech / Equipment')),
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            account_details TEXT NOT NULL,
+            receipt_url TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending_audit' CHECK (status IN ('pending_audit', 'approved', 'disbursed', 'rejected')),
+            created_by_uid TEXT NOT NULL REFERENCES members(nfc_uid),
+            created_by_name TEXT NOT NULL,
+            created_by_role TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_merch_orders_created ON merch_orders(created_at DESC)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_merch_order_items_order ON merch_order_items(order_id)');
         await pgPool.query('CREATE INDEX IF NOT EXISTS idx_event_tasks_event_committee ON event_tasks(event_id, committee)');
@@ -567,7 +598,7 @@ async function initializeDatabase() {
             'members', 'events', 'attendance_logs', 'point_adjustments', 'staff_credentials',
             'announcements', 'announcement_reactions', 'event_tasks', 'event_task_comments', 'event_task_attachments',
             'event_task_assignees', 'event_task_subtasks', 'event_task_audit_logs', 'merch_items', 'merch_item_variants',
-            'merch_orders', 'merch_order_items', 'merch_order_payments'
+            'merch_orders', 'merch_order_items', 'merch_order_payments', 'template_repository', 'reimbursement_claims'
         ]) {
             await pgPool.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
         }
@@ -576,7 +607,7 @@ async function initializeDatabase() {
             public.announcement_reactions, public.event_task_comments, public.event_task_attachments,
             public.event_task_assignees, public.event_task_subtasks, public.event_task_audit_logs, public.merch_items,
             public.merch_item_variants, public.merch_orders, public.merch_order_items,
-            public.merch_order_payments FROM PUBLIC, anon, authenticated`);
+            public.merch_order_payments, public.template_repository, public.reimbursement_claims FROM PUBLIC, anon, authenticated`);
         await pgPool.query(`REVOKE ALL ON SEQUENCE public.events_id_seq, public.attendance_logs_id_seq,
             public.point_adjustments_id_seq FROM PUBLIC, anon, authenticated`);
         await pgPool.query('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated');
@@ -965,6 +996,37 @@ async function initializeDatabase() {
         await ensureColumn('merch_order_payments', 'payment_channel', 'TEXT');
         await ensureColumn('merch_order_payments', 'reference_number', 'TEXT');
         await dbRun('UPDATE merch_order_payments SET payment_channel = payment_method WHERE payment_channel IS NULL');
+        await dbRun(`CREATE TABLE IF NOT EXISTS template_repository (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            category TEXT NOT NULL,
+            resource_type TEXT NOT NULL,
+            source_url TEXT NOT NULL,
+            file_id TEXT NOT NULL,
+            preview_url TEXT NOT NULL,
+            copy_url TEXT NOT NULL DEFAULT '',
+            download_url TEXT NOT NULL DEFAULT '',
+            created_by_uid TEXT NOT NULL,
+            created_by_name TEXT NOT NULL,
+            created_by_role TEXT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await dbRun(`CREATE TABLE IF NOT EXISTS reimbursement_claims (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            purpose TEXT NOT NULL,
+            expense_category TEXT NOT NULL,
+            amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+            account_details TEXT NOT NULL,
+            receipt_url TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending_audit',
+            created_by_uid TEXT NOT NULL,
+            created_by_name TEXT NOT NULL,
+            created_by_role TEXT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
         await dbRun('CREATE INDEX IF NOT EXISTS idx_merch_orders_created ON merch_orders(created_at DESC)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_merch_order_items_order ON merch_order_items(order_id)');
         await dbRun('CREATE INDEX IF NOT EXISTS idx_event_tasks_event_committee ON event_tasks(event_id, committee)');
@@ -1023,6 +1085,73 @@ function isConstraintError(error) {
 
 function normalizeNfcUid(uid) {
     return String(uid || '').trim().replace(/^0x/i, '').replace(/[\s:-]/g, '').toUpperCase();
+}
+
+function parseGoogleWorkspaceUrl(rawUrl) {
+    let url;
+    try {
+        url = new URL(String(rawUrl || '').trim());
+    } catch {
+        return null;
+    }
+    const hostname = url.hostname.toLowerCase();
+    if (!['docs.google.com', 'drive.google.com', 'forms.gle'].includes(hostname)) return null;
+    const patterns = [
+        ['doc', /\/document\/d\/([^/]+)/],
+        ['sheet', /\/spreadsheets\/d\/([^/]+)/],
+        ['slide', /\/presentation\/d\/([^/]+)/],
+        ['form', /\/forms\/d\/(?:e\/)?([^/]+)/],
+        ['folder', /\/folders\/([^/?#]+)/],
+        ['file', /\/file\/d\/([^/]+)/]
+    ];
+    const match = patterns.map(([type, pattern]) => [type, url.pathname.match(pattern)]).find(([, result]) => result);
+    if (!match) {
+        if (hostname === 'forms.gle') {
+            const fileId = url.pathname.replace(/^\/+/, '');
+            if (!fileId) return null;
+            return {
+                type: 'form',
+                fileId,
+                sourceUrl: url.toString(),
+                previewUrl: `${url.toString().replace(/[?#].*$/, '')}?embedded=true`,
+                copyUrl: '',
+                downloadUrl: ''
+            };
+        }
+        return null;
+    }
+    const [type, result] = match;
+    const fileId = result[1];
+    const parsed = {
+        type,
+        fileId,
+        sourceUrl: url.toString(),
+        previewUrl: '',
+        copyUrl: '',
+        downloadUrl: ''
+    };
+    if (type === 'doc') {
+        parsed.previewUrl = `https://docs.google.com/document/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/document/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/document/d/${fileId}/export?format=docx`;
+    } else if (type === 'sheet') {
+        parsed.previewUrl = `https://docs.google.com/spreadsheets/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/spreadsheets/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx`;
+    } else if (type === 'slide') {
+        parsed.previewUrl = `https://docs.google.com/presentation/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/presentation/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/presentation/d/${fileId}/export?format=pptx`;
+    } else if (type === 'form') {
+        parsed.previewUrl = `https://docs.google.com/forms/d/e/${fileId}/viewform?embedded=true`;
+    } else if (type === 'folder') {
+        parsed.previewUrl = `https://drive.google.com/drive/folders/${fileId}`;
+        parsed.downloadUrl = parsed.previewUrl;
+    } else {
+        parsed.previewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
+        parsed.downloadUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
+    }
+    return parsed;
 }
 
 const UNASSIGNED_NFC_PREFIX = 'UNASSIGNED_';
@@ -1228,6 +1357,7 @@ app.post('/api/auth/login', async (req, res) => {
         return res.json({
             authenticated: true,
             staff: {
+                nfc_uid: account.nfc_uid,
                 custom_id: account.custom_id,
                 name: account.name,
                 role: account.role.toLowerCase(),
@@ -1249,6 +1379,7 @@ app.get('/api/auth/me', (req, res, next) => {
     res.json({
         authenticated: true,
         staff: {
+            nfc_uid: req.staff.nfc_uid,
             custom_id: req.staff.custom_id,
             name: req.staff.name,
             role: req.staff.role,
@@ -1696,7 +1827,7 @@ app.patch('/api/admin/pos-access/:guildId', requireStaff, requireRoles('admin'),
     }
 });
 
-app.get('/api/points/adjustments', requireStaff, async (_req, res) => {
+app.get('/api/points/adjustments', requireStaff, requireRoles('executive', 'admin'), async (_req, res) => {
     try {
         const rows = await dbAll(`SELECT p.id, p.delta, p.reason, p.actor_role, p.created_at,
             m.name AS member_name, m.custom_id
@@ -1710,7 +1841,7 @@ app.get('/api/points/adjustments', requireStaff, async (_req, res) => {
     }
 });
 
-app.post('/api/points/adjust', requireStaff, async (req, res) => {
+app.post('/api/points/adjust', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
     const { guild_id, amount, direction, reason } = req.body || {};
     const guildId = normalizeGuildId(guild_id);
     const points = Number(amount);
@@ -1749,6 +1880,176 @@ app.post('/api/points/adjust', requireStaff, async (req, res) => {
         if (error.status) return res.status(error.status).json({ error: error.message });
         console.error('Could not adjust member points:', error.message);
         return res.status(500).json({ error: 'Could not adjust member points.' });
+    }
+});
+
+const repositoryCategories = ['Proposals & Letters', 'Finance & Liquidation', 'Pubmats & Branding', 'Event Operations'];
+const reimbursementCategories = ['Printing & Supplies', 'Tournament Logistics', 'Food & Refreshments', 'Transport', 'Tech / Equipment'];
+const reimbursementStatuses = ['pending_audit', 'approved', 'disbursed', 'rejected'];
+
+function validRepositoryText(value, maxLength) {
+    return typeof value === 'string' && value.trim().length > 0 && value.trim().length <= maxLength;
+}
+
+function canManageRepositoryResource(req, resource) {
+    return req.staff.role === 'admin' || req.staff.role === 'executive' || resource.created_by_uid === req.staff.nfc_uid;
+}
+
+app.get('/api/repository/resources', requireStaff, async (_req, res) => {
+    try {
+        const resources = await dbAll('SELECT * FROM template_repository ORDER BY updated_at DESC, id DESC');
+        return res.json(resources);
+    } catch (error) {
+        console.error('Could not load repository resources:', error.message);
+        return res.status(500).json({ error: 'Could not load repository resources.' });
+    }
+});
+
+app.post('/api/repository/resources', requireStaff, async (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const category = req.body?.category;
+    const parsed = parseGoogleWorkspaceUrl(req.body?.source_url);
+    if (!validRepositoryText(title, 160) || description.length > 500 ||
+        !repositoryCategories.includes(category) || !parsed) {
+        return res.status(400).json({ error: 'Enter a title, valid category, and supported Google Workspace URL.' });
+    }
+    try {
+        const result = await dbRun(`INSERT INTO template_repository (
+            title, description, category, resource_type, source_url, file_id, preview_url, copy_url,
+            download_url, created_by_uid, created_by_name, created_by_role
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [title, description, category, parsed.type, parsed.sourceUrl, parsed.fileId, parsed.previewUrl,
+            parsed.copyUrl, parsed.downloadUrl, req.staff.nfc_uid, req.staff.name, req.staff.role]);
+        return res.status(201).json({
+            id: result.lastID,
+            title,
+            description,
+            category,
+            resource_type: parsed.type,
+            source_url: parsed.sourceUrl,
+            file_id: parsed.fileId,
+            preview_url: parsed.previewUrl,
+            copy_url: parsed.copyUrl,
+            download_url: parsed.downloadUrl,
+            created_by_uid: req.staff.nfc_uid,
+            created_by_name: req.staff.name,
+            created_by_role: req.staff.role
+        });
+    } catch (error) {
+        console.error('Could not add repository resource:', error.message);
+        return res.status(500).json({ error: 'Could not add repository resource.' });
+    }
+});
+
+app.patch('/api/repository/resources/:id', requireStaff, async (req, res) => {
+    const id = Number(req.params.id);
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+    const category = req.body?.category;
+    const parsed = parseGoogleWorkspaceUrl(req.body?.source_url);
+    if (!Number.isInteger(id) || id < 1 || !validRepositoryText(title, 160) ||
+        description.length > 500 || !repositoryCategories.includes(category) || !parsed) {
+        return res.status(400).json({ error: 'Enter valid resource details and a supported Google Workspace URL.' });
+    }
+    try {
+        const resource = await dbGet('SELECT * FROM template_repository WHERE id = ?', [id]);
+        if (!resource) return res.status(404).json({ error: 'Repository resource was not found.' });
+        if (!canManageRepositoryResource(req, resource)) {
+            return res.status(403).json({ error: 'Only the creator, Executives, and Administrators can edit this resource.' });
+        }
+        await dbRun(`UPDATE template_repository SET title = ?, description = ?, category = ?, resource_type = ?,
+            source_url = ?, file_id = ?, preview_url = ?, copy_url = ?, download_url = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?`,
+        [title, description, category, parsed.type, parsed.sourceUrl, parsed.fileId, parsed.previewUrl,
+            parsed.copyUrl, parsed.downloadUrl, id]);
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Could not update repository resource:', error.message);
+        return res.status(500).json({ error: 'Could not update repository resource.' });
+    }
+});
+
+app.delete('/api/repository/resources/:id', requireStaff, async (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'A valid resource ID is required.' });
+    try {
+        const resource = await dbGet('SELECT * FROM template_repository WHERE id = ?', [id]);
+        if (!resource) return res.status(404).json({ error: 'Repository resource was not found.' });
+        if (!canManageRepositoryResource(req, resource)) {
+            return res.status(403).json({ error: 'Only the creator, Executives, and Administrators can delete this resource.' });
+        }
+        await dbRun('DELETE FROM template_repository WHERE id = ?', [id]);
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Could not delete repository resource:', error.message);
+        return res.status(500).json({ error: 'Could not delete repository resource.' });
+    }
+});
+
+app.get('/api/repository/reimbursements', requireStaff, async (_req, res) => {
+    try {
+        const claims = await dbAll('SELECT * FROM reimbursement_claims ORDER BY created_at DESC, id DESC');
+        return res.json(claims);
+    } catch (error) {
+        console.error('Could not load reimbursement claims:', error.message);
+        return res.status(500).json({ error: 'Could not load reimbursement claims.' });
+    }
+});
+
+app.post('/api/repository/reimbursements', requireStaff, async (req, res) => {
+    const purpose = typeof req.body?.purpose === 'string' ? req.body.purpose.trim() : '';
+    const expenseCategory = req.body?.expense_category;
+    const amount = Number(req.body?.amount);
+    const accountDetails = typeof req.body?.account_details === 'string' ? req.body.account_details.trim() : '';
+    const receiptUrl = typeof req.body?.receipt_url === 'string' ? req.body.receipt_url.trim() : '';
+    const parsedReceipt = parseGoogleWorkspaceUrl(receiptUrl);
+    if (!validRepositoryText(purpose, 240) || !reimbursementCategories.includes(expenseCategory) ||
+        !Number.isFinite(amount) || amount <= 0 || amount > 10000000 ||
+        !validRepositoryText(accountDetails, 300) || !parsedReceipt ||
+        !['folder', 'file', 'doc', 'sheet'].includes(parsedReceipt.type)) {
+        return res.status(400).json({ error: 'Enter valid claim details, amount, account details, and a Google Drive receipt link.' });
+    }
+    const amountCents = Math.round(amount * 100);
+    try {
+        const result = await dbRun(`INSERT INTO reimbursement_claims (
+            purpose, expense_category, amount_cents, account_details, receipt_url,
+            created_by_uid, created_by_name, created_by_role
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [purpose, expenseCategory, amountCents, accountDetails, parsedReceipt.sourceUrl,
+            req.staff.nfc_uid, req.staff.name, req.staff.role]);
+        return res.status(201).json({
+            id: result.lastID,
+            purpose,
+            expense_category: expenseCategory,
+            amount_cents: amountCents,
+            account_details: accountDetails,
+            receipt_url: parsedReceipt.sourceUrl,
+            status: 'pending_audit',
+            created_by_uid: req.staff.nfc_uid,
+            created_by_name: req.staff.name,
+            created_by_role: req.staff.role
+        });
+    } catch (error) {
+        console.error('Could not create reimbursement claim:', error.message);
+        return res.status(500).json({ error: 'Could not create reimbursement claim.' });
+    }
+});
+
+app.patch('/api/repository/reimbursements/:id/status', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
+    const id = Number(req.params.id);
+    const status = req.body?.status;
+    if (!Number.isInteger(id) || id < 1 || !reimbursementStatuses.includes(status)) {
+        return res.status(400).json({ error: 'Choose a valid claim and status.' });
+    }
+    try {
+        const claim = await dbGet('SELECT id FROM reimbursement_claims WHERE id = ?', [id]);
+        if (!claim) return res.status(404).json({ error: 'Reimbursement claim was not found.' });
+        await dbRun('UPDATE reimbursement_claims SET status = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [status, id]);
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Could not update reimbursement status:', error.message);
+        return res.status(500).json({ error: 'Could not update reimbursement status.' });
     }
 });
 
