@@ -306,13 +306,12 @@
                     </div>
                     <dialog id="member-edit-dialog" class="app-dialog member-edit-dialog" aria-labelledby="member-edit-title">
                         <form id="member-edit-form" class="member-edit-form">
-                            <div class="panel-heading"><div><h2 id="member-edit-title">Update member information</h2><p class="muted">Guild ID stays fixed to preserve task, points, and order history.</p></div><button id="member-edit-close" class="button button-quiet" type="button" aria-label="Close member editor">×</button></div>
+                            <div class="panel-heading"><div><h2 id="member-edit-title">Update member information</h2><p class="muted">Guild ID changes are applied to linked task and order history.</p></div><button id="member-edit-close" class="button button-quiet" type="button" aria-label="Close member editor">×</button></div>
                             <input id="member-edit-guild-id" type="hidden">
                             <div><label for="member-edit-name">FULL NAME</label><input class="field" id="member-edit-name" maxlength="100" required></div>
-                            <div><label for="member-edit-guild-id-display">GUILD ID</label><input class="field" id="member-edit-guild-id-display" readonly></div>
+                            <div><label for="member-edit-guild-id-display">GUILD ID</label><input class="field" id="member-edit-guild-id-display" maxlength="40" required></div>
                             <div><label for="member-edit-role">GUILD ROLE</label><select class="field" id="member-edit-role"><option>Member</option><option>Officer</option><option>Executive</option></select></div>
                             <div id="member-edit-tier-field"><label for="member-edit-tier">MEMBER TIER</label><select class="field" id="member-edit-tier"><option>Regular</option><option>Member Plus</option><option>VIP</option></select></div>
-                            <p id="member-edit-role-hint" class="field-hint hidden">Only executives and administrators can change roles.</p>
                             <div class="member-edit-actions"><button class="button button-quiet" id="member-edit-cancel" type="button">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
                         </form>
                     </dialog>
