@@ -239,16 +239,19 @@ test('public members can read the roster; attendance and staff actions require a
         nfc_uid: '0x'
     })).status, 400);
     assert.equal((await request('/api/members/TEST-003', {
+        custom_id: 'TEST-003',
         name: 'Updated Cardless Member',
         role: 'Member',
         tier: 'VIP'
     }, 'PATCH')).status, 200);
     assert.equal((await request('/api/members/TEST-003', {
+        custom_id: 'TEST-003',
         name: 'Updated Cardless Member',
         role: 'Officer',
         tier: 'VIP'
     }, 'PATCH')).status, 200);
     assert.equal((await request('/api/members/TEST-003', {
+        custom_id: 'TEST-003',
         name: 'Updated Cardless Member',
         role: 'Member',
         tier: 'VIP'
@@ -794,11 +797,13 @@ test('public members can read the roster; attendance and staff actions require a
     const officerRoster = await request('/api/members', undefined, 'GET');
     assert.equal(officerRoster.body.find((item) => item.custom_id === 'TEST-001').nfc_uid, undefined);
     assert.equal((await request('/api/members/TEST-003', {
+        custom_id: 'TEST-003',
         name: 'Officer Updated Cardless Member',
         role: 'Member',
         tier: 'VIP'
-    }, 'PATCH')).status, 200);
+    }, 'PATCH')).status, 403);
     assert.equal((await request('/api/members/TEST-003', {
+        custom_id: 'TEST-003',
         name: 'Officer Updated Cardless Member',
         role: 'Officer',
         tier: 'VIP'
@@ -1157,6 +1162,83 @@ test('POS checkout applies role-restricted tabs, payments, stock changes, points
     const unchangedSummary = await request('/api/pos/admin-summary', undefined, 'GET');
     assert.equal(unchangedSummary.body.categories[1].category, 'Stickers');
     assert.equal(unchangedSummary.body.categories[1].production_cost_cents, 500);
+});
+
+test('only administrators and executives can edit member IDs and details', async () => {
+    await request('/api/auth/login', {
+        guild_id: 'NCGG-001',
+        password: 'test-admin-password'
+    });
+    assert.equal((await request('/api/members', {
+        name: 'Edit Permission Member',
+        custom_id: 'TEST-EDIT',
+        role: 'Member',
+        tier: 'Regular',
+        nfc_uid: 'ED1T0001'
+    })).status, 201);
+    assert.equal((await request('/api/members/TEST-EDIT', {
+        custom_id: 'TEST-EDIT',
+        name: 'Admin Edited Member',
+        role: 'Member',
+        tier: 'Regular'
+    }, 'PATCH')).status, 200);
+
+    await request('/api/auth/login', {
+        guild_id: 'TEST-002',
+        password: 'test-officer-password'
+    });
+    assert.equal((await request('/api/members/TEST-EDIT', {
+        custom_id: 'TEST-OFFICER-EDIT',
+        name: 'Officer Edit',
+        role: 'Member',
+        tier: 'Regular'
+    }, 'PATCH')).status, 403);
+
+    await request('/api/auth/login', {
+        guild_id: 'TEST-EXEC',
+        password: 'test-executive-password'
+    });
+    const task = await request('/api/tasks', {
+        committee: 'General',
+        title: 'Member ID migration test',
+        priority: 'Medium',
+        assignees: ['TEST-EDIT']
+    });
+    assert.equal(task.status, 201);
+    assert.equal((await request('/api/members/TEST-EDIT', {
+        custom_id: 'TEST-EDITED',
+        name: 'Edited Member',
+        role: 'Member',
+        tier: 'VIP'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/members/TEST-EDIT', {
+        custom_id: 'TEST-EDITED-AGAIN',
+        name: 'Should not exist',
+        role: 'Member',
+        tier: 'Regular'
+    }, 'PATCH')).status, 404);
+    assert.equal((await request('/api/members/TEST-EDITED', {
+        custom_id: 'TEST-001',
+        name: 'Duplicate Guild ID',
+        role: 'Member',
+        tier: 'Regular'
+    }, 'PATCH')).status, 409);
+
+    const roster = await request('/api/members', undefined, 'GET');
+    assert.equal(roster.body.some((member) => member.custom_id === 'TEST-EDIT'), false);
+    assert.deepEqual(
+        roster.body.find((member) => member.custom_id === 'TEST-EDITED'),
+        {
+            custom_id: 'TEST-EDITED',
+            name: 'Edited Member',
+            role: 'Member',
+            points: 0,
+            tier: 'VIP',
+            has_nfc_card: true
+        }
+    );
+    const taskList = await request('/api/tasks', undefined, 'GET');
+    assert.deepEqual(taskList.body.find((item) => item.id === task.body.id).assignees, ['TEST-EDITED']);
 });
 
 test('local reader bridge accepts heartbeats and scans and validates diagnostics', async () => {
