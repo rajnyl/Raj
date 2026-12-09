@@ -1,6 +1,6 @@
 {
   "name": "gaming-guild-dashboard",
-  "version": "1.0.1",
+  "version": "1.0.20",
   "description": "NCGG guild attendance and member management dashboard",
   "main": "electron-main.js",
   "scripts": {
@@ -33,6 +33,7 @@
     "productName": "NCGG Attendance Dashboard",
     "files": [
       "electron-main.js",
+      "preload.js",
       "java-runtime.js",
       "server.js",
       "public/**/*",
@@ -53,3 +54,4 @@
     }
   }
 }
+s
