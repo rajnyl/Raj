@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20261208-task-workspaces">
+    <link rel="stylesheet" href="/styles.css?v=20261208-linear-ui-status-reason">
     <script src="/offline-store.js" defer></script>
-    <script src="/app.js?v=20261208-task-workspaces" defer></script>
+    <script src="/app.js?v=20261208-linear-ui-status-reason" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
@@ -35,6 +35,7 @@
                 <span class="brand-mark">N</span>
                 <span><strong>NCGG</strong><small>NU Cebu Gaming Guild</small></span>
             </a>
+            <button id="sidebar-collapse-toggle" class="sidebar-collapse-toggle" type="button" aria-expanded="true" aria-controls="sidebar" aria-label="Collapse sidebar"><span aria-hidden="true">‹</span><span>Collapse sidebar</span></button>
             <p class="nav-caption">WORKSPACE</p>
             <nav class="navigation" role="tablist" aria-label="Dashboard sections" aria-orientation="vertical">
                 <button class="nav-item active" id="nav-tab-dashboard" role="tab" aria-controls="tab-dashboard" aria-selected="true" tabindex="0" data-target="tab-dashboard"><span class="nav-icon" aria-hidden="true">⌂</span>Overview</button>
@@ -63,7 +64,7 @@
                     <img class="topbar-logo" src="/images/ncgg-logo.jpg" alt="NCGG logo">
                     <div><p class="eyebrow">NU CEBU GAMING GUILD</p><h1 id="page-title">Guild overview</h1></div>
                 </div>
-                <div class="topbar-badge"><span class="status-dot"></span><span id="database-status">Connecting…</span></div>
+                <div class="topbar-actions"><button id="global-search-open" class="global-search-trigger" type="button"><span aria-hidden="true">⌕</span><span>Search anything…</span><kbd>Ctrl K</kbd></button><div class="topbar-badge"><span class="status-dot"></span><span id="database-status">Connecting…</span></div></div>
             </header>
 
             <div class="content-area">
@@ -275,16 +276,16 @@
                 </section>
 
                 <section id="tab-members" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-members" tabindex="0">
-                    <div class="welcome-row"><div><h2>Member database</h2><p class="muted">Register a member and paste the UID copied from your separate NFC reader tool.</p></div></div>
+                    <div class="welcome-row"><div><h2>Member database</h2><p class="muted">Add and update member profiles now; an NFC card can be linked later.</p></div></div>
                     <div class="management-grid">
                         <section class="panel form-panel">
-                            <div class="panel-heading"><div><h2>Add guild member</h2><p class="muted">Link an NFC UID to a roster profile.</p></div></div>
+                            <div class="panel-heading"><div><h2>Add guild member</h2><p class="muted">Register a profile now and link a card when it is available.</p></div></div>
                             <form id="form-add-member" class="stack-form">
                                 <div><label for="member-name">FULL NAME</label><input class="field" type="text" id="member-name" required maxlength="100" placeholder="e.g. Alex Santos"></div>
                                 <div><label for="member-custom-id">GUILD ID</label><input class="field" type="text" id="member-custom-id" required maxlength="40" placeholder="NCGG-001"></div>
                                 <div><label for="member-role">GUILD ROLE</label><select class="field" id="member-role"><option>Member</option><option>Officer</option><option>Executive</option></select></div>
                                 <div id="member-tier-field"><label for="member-tier">MEMBER TIER</label><select class="field" id="member-tier"><option>Regular</option><option>Member Plus</option><option>VIP</option></select></div>
-                                <div><label for="member-nfc-id">NFC CARD UID</label><input class="field mono-field" type="password" id="member-nfc-id" required maxlength="128" placeholder="Paste UID here or scan card" autocomplete="off" spellcheck="false"><p class="field-hint">UID entry is masked. ACR22 can also type directly into this field.</p></div>
+                                <div><label for="member-nfc-id">NFC CARD UID (OPTIONAL)</label><input class="field mono-field" type="password" id="member-nfc-id" maxlength="128" placeholder="Add now or leave blank" autocomplete="off" spellcheck="false"><p class="field-hint">You can assign or replace the card later in Admin → NFC Hardware.</p></div>
                                 <button class="button button-primary full-width" type="submit">Save member</button>
                             </form>
                         </section>
@@ -298,11 +299,23 @@
                                 <span id="member-filter-count" class="roster-filter-count" aria-live="polite"></span>
                                 <button class="button button-quiet" id="member-filter-reset" type="button">Clear filters</button>
                             </div>
-                            <div class="table-wrap"><table><thead><tr><th>GUILD ID</th><th>MEMBER</th><th>TIER</th><th class="admin-only hidden">NFC UID</th><th class="align-right">POINTS</th></tr></thead><tbody id="members-table-body"><tr><td colspan="4" class="empty-cell">No members registered yet.</td></tr></tbody></table></div>
+                            <div class="table-wrap"><table><thead><tr><th>GUILD ID</th><th>MEMBER</th><th>TIER</th><th class="admin-only hidden">NFC UID</th><th class="align-right">POINTS</th><th>ACTIONS</th></tr></thead><tbody id="members-table-body"><tr><td colspan="5" class="empty-cell">No members registered yet.</td></tr></tbody></table></div>
                             <div class="panel-heading roster-subheading"><div><h2>Officers &amp; executives</h2><p class="muted">Staff roster, separate from members</p></div></div>
-                            <div class="table-wrap"><table><thead><tr><th>GUILD ID</th><th>OFFICER</th><th>ROLE</th><th class="admin-only hidden">NFC UID</th><th class="align-right">POINTS</th></tr></thead><tbody id="officers-table-body"><tr><td colspan="4" class="empty-cell">No officers registered yet.</td></tr></tbody></table></div>
+                            <div class="table-wrap"><table><thead><tr><th>GUILD ID</th><th>OFFICER</th><th>ROLE</th><th class="admin-only hidden">NFC UID</th><th class="align-right">POINTS</th><th>ACTIONS</th></tr></thead><tbody id="officers-table-body"><tr><td colspan="5" class="empty-cell">No officers registered yet.</td></tr></tbody></table></div>
                         </section>
                     </div>
+                    <dialog id="member-edit-dialog" class="app-dialog member-edit-dialog" aria-labelledby="member-edit-title">
+                        <form id="member-edit-form" class="member-edit-form">
+                            <div class="panel-heading"><div><h2 id="member-edit-title">Update member information</h2><p class="muted">Guild ID stays fixed to preserve task, points, and order history.</p></div><button id="member-edit-close" class="button button-quiet" type="button" aria-label="Close member editor">×</button></div>
+                            <input id="member-edit-guild-id" type="hidden">
+                            <div><label for="member-edit-name">FULL NAME</label><input class="field" id="member-edit-name" maxlength="100" required></div>
+                            <div><label for="member-edit-guild-id-display">GUILD ID</label><input class="field" id="member-edit-guild-id-display" readonly></div>
+                            <div><label for="member-edit-role">GUILD ROLE</label><select class="field" id="member-edit-role"><option>Member</option><option>Officer</option><option>Executive</option></select></div>
+                            <div id="member-edit-tier-field"><label for="member-edit-tier">MEMBER TIER</label><select class="field" id="member-edit-tier"><option>Regular</option><option>Member Plus</option><option>VIP</option></select></div>
+                            <p id="member-edit-role-hint" class="field-hint hidden">Only executives and administrators can change roles.</p>
+                            <div class="member-edit-actions"><button class="button button-quiet" id="member-edit-cancel" type="button">Cancel</button><button class="button button-primary" type="submit">Save changes</button></div>
+                        </form>
+                    </dialog>
                 </section>
 
                 <section id="tab-events" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-events" tabindex="0">
@@ -311,6 +324,7 @@
                         <section class="panel form-panel">
                             <div class="panel-heading"><div><h2>Create an event</h2><p class="muted">Events appear in the NFC check-in selector.</p></div></div>
                             <form id="form-create-event" class="stack-form">
+                                <div><label for="event-workspace">COMMITTEE</label><select class="field" id="event-workspace" required><option value="">Select a committee</option></select></div>
                                 <div><label for="event-name">EVENT NAME</label><input class="field" id="event-name" type="text" required maxlength="120" placeholder="e.g. General Members' Meeting"></div>
                                 <div><label for="event-date">EVENT DATE</label><input class="field" id="event-date" type="date" required></div>
                                 <div><label for="event-points">ATTENDANCE POINTS</label><input class="field" id="event-points" type="number" required min="1" step="1" value="10"></div>
@@ -330,7 +344,7 @@
                                 <span id="event-filter-count" class="roster-filter-count" aria-live="polite"></span>
                                 <button class="button button-quiet" id="event-filter-reset" type="button">Clear filters</button>
                             </div>
-                            <div class="table-wrap"><table><thead><tr><th>EVENT</th><th>DATE</th><th>POINTS</th><th>STATUS</th><th class="align-right">ACTION</th></tr></thead><tbody id="events-table-body"><tr><td colspan="5" class="empty-cell">No events created yet.</td></tr></tbody></table></div>
+                            <div class="table-wrap"><table><thead><tr><th>EVENT</th><th>COMMITTEE</th><th>DATE</th><th>POINTS</th><th>STATUS</th><th class="align-right">ACTION</th></tr></thead><tbody id="events-table-body"><tr><td colspan="6" class="empty-cell">No events created yet.</td></tr></tbody></table></div>
                         </section>
                     </div>
                     <section class="panel event-attendance-report">
@@ -376,16 +390,19 @@
                 </section>
 
                 <section id="tab-announcements" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-announcements" tabindex="0">
-                    <div class="welcome-row"><div><h2>Guild announcements</h2><p class="muted">Updates from officers, executives, and the administrator. Open a post to read and react.</p></div><span class="panel-tag" id="announcement-count">0 POSTS</span></div>
-                    <section class="panel form-panel announcement-publisher hidden">
-                        <div class="panel-heading"><div><h2>Publish an announcement</h2><p class="muted">Your name and staff role will appear with the post.</p></div></div>
+                    <div class="announcement-page-heading"><div><p class="eyebrow">GUILD / UPDATES</p><h2>Announcements</h2></div><span class="panel-tag" id="announcement-count">0 POSTS</span></div>
+                    <button id="announcement-open-composer" class="announcement-composer-trigger staff-only hidden" type="button"><span>Share an update with the guild…</span><span class="button button-primary">＋ New Post</span></button>
+                    <dialog id="announcement-composer-dialog" class="app-dialog announcement-composer-dialog" aria-labelledby="announcement-composer-title">
+                    <section class="panel form-panel announcement-publisher">
+                        <div class="panel-heading"><div><h2 id="announcement-composer-title">New announcement</h2><p class="muted">Your name and staff role will appear with the post.</p></div><button id="announcement-close-composer" class="button button-quiet" type="button" aria-label="Close announcement composer">×</button></div>
                         <form id="form-announcement" class="stack-form">
                             <div><label for="announcement-title">TITLE</label><input class="field" id="announcement-title" maxlength="160" required></div>
                             <div><label for="announcement-body">MESSAGE</label><textarea class="field reason-field" id="announcement-body" maxlength="10000" required></textarea></div>
                             <div><label for="announcement-media">IMAGE OR VIDEO (OPTIONAL · MAX 5 MB)</label><input class="field" id="announcement-media" type="file" accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm"><p class="field-hint">JPEG, PNG, GIF, WebP, MP4, or WebM.</p></div>
-                            <button class="button button-primary" type="submit">Publish announcement</button>
+                            <div class="announcement-composer-actions"><button class="button button-quiet" id="announcement-cancel-composer" type="button">Cancel</button><button class="button button-primary" type="submit">Publish announcement</button></div>
                         </form>
                     </section>
+                    </dialog>
                     <section class="announcement-filters" aria-label="Filter announcements">
                         <label class="announcement-search-wrap"><span class="sr-only">Search announcements</span><span class="announcement-search-icon" aria-hidden="true">⌕</span><input class="field" type="search" id="announcement-search" placeholder="Search announcements…"></label>
                         <label><span class="sr-only">Filter by author role</span><select class="field" id="announcement-role-filter" aria-label="Filter by author role"><option value="">All roles</option><option value="Officer">Officers</option><option value="Executive">Executives</option><option value="Admin">Administrator</option></select></label>
@@ -401,60 +418,97 @@
                 </section>
 
                 <section id="tab-tasks" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-tasks" tabindex="0">
-                    <div class="welcome-row"><div><h2>Operations &amp; Tasks</h2><p class="muted">Coordinate event work, project boards, owners, and deadlines from one workspace.</p></div><div class="task-header-actions"><button id="task-toggle-archived" class="button button-secondary" type="button" aria-pressed="false">View archived</button><button id="task-open-create" class="button button-primary">＋ New task</button></div></div>
-                    <section class="task-workspace-toolbar" aria-label="Task workspace">
-                        <div class="task-scope-filters">
-                            <label class="task-scope-select"><span>Project workspace</span><select class="field" id="task-workspace-filter" aria-label="Filter tasks by workspace"><option value="">All workspaces</option></select></label>
-                            <label class="task-event-picker" for="task-event-select">
-                                <span class="task-toolbar-icon" aria-hidden="true">▦</span>
-                                <span class="task-toolbar-label"><strong>Event</strong><small id="task-selected-event-note">All events · independent tasks included</small></span>
-                                <select class="field" id="task-event-select" aria-label="Select event"><option value="">All events</option></select>
-                            </label>
+                    <header class="team-workspace-header">
+                        <div class="team-workspace-heading">
+                            <div class="team-workspace-title">
+                                <p class="team-workspace-breadcrumb"><span>NCGG Operations</span><span aria-hidden="true">/</span><strong id="task-breadcrumb">Sprint Board</strong></p>
+                                <h2>Team &amp; Task Management</h2>
+                                <p class="muted">Plan work, track ownership, and keep the team moving.</p>
+                            </div>
+                            <div class="team-workspace-actions">
+                                <div id="workspace-active-members" class="workspace-active-members" aria-label="Active team members"></div>
+                                <button id="task-open-create" class="button button-primary task-new-button" type="button">＋ New Item</button>
+                            </div>
                         </div>
-                        <details id="task-create-panel" class="panel task-create-panel">
-                            <summary class="task-create-summary"><span><strong>Create a quest or task</strong><small>Assign guild members and set the points for completed work.</small></span><span class="button button-primary task-create-trigger">＋ New quest</span></summary>
+                        <div class="team-workspace-context">
+                            <label><span>Committee</span><select class="field task-context-select" id="task-workspace-filter" aria-label="Filter tasks by committee"><option value="">All committees</option></select></label>
+                            <label><span>Event</span><select class="field task-context-select" id="task-event-select" aria-label="Filter tasks by event"><option value="">All events</option></select></label>
+                            <select id="project-workspace-select" class="field task-context-select task-project-context hidden" aria-label="Select committee"><option value="">Select committee</option></select>
+                            <select id="project-board-select" class="field task-context-select task-project-context hidden" aria-label="Select project board" disabled><option value="">Select board</option></select>
+                            <button id="task-toggle-archived" class="button button-quiet task-archive-toggle" type="button" aria-pressed="false">Archived</button>
+                        </div>
+                    </header>
+                    <section class="task-kpi-strip" aria-label="Task progress overview">
+                        <article class="task-kpi-card"><span>Total Items</span><strong id="task-kpi-total">0</strong><small>in this view</small></article>
+                        <article class="task-kpi-card task-kpi-working"><span>Working On It</span><strong id="task-kpi-working">0</strong><small>active tasks</small></article>
+                        <article class="task-kpi-card task-kpi-done"><span>Done</span><strong id="task-kpi-done">0</strong><small>completed tasks</small></article>
+                        <article class="task-kpi-card task-kpi-overdue"><span>Overdue</span><strong id="task-kpi-overdue">0</strong><small>past their due date</small></article>
+                        <article class="task-sprint-card">
+                            <div class="task-sprint-heading"><span>Sprint progress</span><strong id="task-summary-pill">0% · 0 tasks done</strong></div>
+                            <div id="task-sprint-progress" class="task-sprint-progress" role="img" aria-label="No sprint progress">
+                                <span class="task-sprint-segment sprint-done" data-sprint-status="done"></span>
+                                <span class="task-sprint-segment sprint-working" data-sprint-status="in_progress"></span>
+                                <span class="task-sprint-segment sprint-review" data-sprint-status="review"></span>
+                            </div>
+                            <div class="task-sprint-legend"><span>Done</span><span>Working on it</span><span>In Review</span></div>
+                        </article>
+                    </section>
+                    <section class="task-toolbar" aria-label="Task views and filters">
+                        <div class="task-toolbar-main">
+                            <div class="task-view-switch" role="tablist" aria-label="Task view">
+                                <button class="task-view-button active" type="button" role="tab" data-task-view="table" aria-selected="true">Main Table</button>
+                                <button class="task-view-button" type="button" role="tab" data-task-view="board" aria-selected="false">Kanban</button>
+                                <button class="task-view-button" type="button" role="tab" data-task-view="person" aria-selected="false">By Person</button>
+                            </div>
+                            <div class="task-secondary-views" aria-label="Other task views">
+                                <button class="button button-quiet" id="task-open-timeline" type="button">Timeline</button>
+                                <button class="button button-quiet" id="task-open-projects" type="button">Project boards</button>
+                            </div>
+                        </div>
+                        <div class="task-toolbar-filters">
+                            <label class="task-search-control"><span aria-hidden="true">⌕</span><input class="field" id="task-search" type="search" placeholder="Search items, details, or tags…" aria-label="Search tasks by title, details, or tag"></label>
+                            <button class="task-filter-chip" id="task-filter-my" type="button" data-task-toggle-filter="mine" aria-pressed="false">My Tasks</button>
+                            <button class="task-filter-chip" id="task-filter-overdue-toggle" type="button" data-task-toggle-filter="overdue" aria-pressed="false">Overdue</button>
+                            <label class="task-priority-filter"><span>Priority</span><select class="field" id="task-filter-priority" aria-label="Filter by priority"><option value="">All priorities</option><option value="urgent">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+                            <span id="task-active-filter-count" class="task-filter-count hidden" aria-label="Active filters">0</span>
+                            <button id="task-filter-toggle" class="task-toolbar-icon-button hidden" type="button" aria-expanded="false" aria-controls="task-filter-drawer" aria-label="Show advanced task filters" title="More filters">☷</button>
+                        </div>
+                    </section>
+                    <dialog id="task-create-dialog" class="app-dialog task-create-dialog" aria-labelledby="task-create-heading">
+                        <section class="panel task-create-panel">
+                            <div class="panel-heading"><div><h2 id="task-create-heading">Create a task</h2><p class="muted">Assign members and add a reward for completed work.</p></div><button id="task-close-create" class="button button-quiet" type="button" aria-label="Close task form">×</button></div>
                             <form id="form-create-task" class="task-create-form">
-                                <div><label for="task-event-create">EVENT (OPTIONAL)</label><select class="field" id="task-event-create"><option value="">General task (not event-linked)</option></select></div>
-                                <div><label for="task-workspace-create">WORKSPACE (OPTIONAL)</label><select class="field" id="task-workspace-create"><option value="">No workspace</option></select></div>
-                                <div><label for="task-committee">COMMITTEE</label><input class="field" id="task-committee" maxlength="100" required placeholder="e.g. Logistics"><p class="field-hint">Only executives and administrators can assign a committee.</p></div>
+                                <div><label for="task-workspace-create">COMMITTEE</label><select class="field" id="task-workspace-create" required><option value="">Select a committee</option></select><p class="field-hint">Tasks belong to a committee and may optionally be linked to one of its events.</p></div>
+                                <div><label for="task-event-create">EVENT (OPTIONAL)</label><select class="field" id="task-event-create"><option value="">Committee task (not event-linked)</option></select></div>
                                 <div><label for="task-title">QUEST / TASK</label><input class="field" id="task-title" maxlength="160" required></div>
-                                <div><label for="task-priority">PRIORITY</label><select class="field" id="task-priority"><option>Medium</option><option>High</option><option>Low</option></select></div>
+                                <div><label for="task-priority">PRIORITY</label><select class="field" id="task-priority"><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Critical</option><option value="low">Low</option></select></div>
                                 <div><label for="task-points-reward">QUEST REWARD (POINTS)</label><input class="field" id="task-points-reward" type="number" min="1" max="10000" step="1" value="1" required></div>
                                 <div><label for="task-assignees">ASSIGNED MEMBERS (SELECT MULTIPLE)</label><select class="field" id="task-assignees" multiple size="4" aria-describedby="task-assignees-hint"></select><p id="task-assignees-hint" class="field-hint">Hold Ctrl (Windows) or Command (Mac) to select multiple members.</p></div>
-                                <div><label for="task-status">STATUS</label><select class="field" id="task-status"><option value="Not started">Not started</option><option value="Open">In progress</option><option value="Complete">Completed</option></select></div>
+                                <div><label for="task-status">STATUS</label><select class="field" id="task-status"><option value="todo">To Do</option><option value="in_progress">Working on it</option><option value="review">In Review</option><option value="done">Done</option><option value="stuck">Stuck</option></select></div>
                                 <div><label for="task-deadline">DEADLINE</label><input class="field" id="task-deadline" type="date"><p class="field-hint">Optional due date; tasks with deadlines appear in the calendar.</p></div>
                                 <div class="task-description-field"><label for="task-description">DETAILS</label><textarea class="field reason-field" id="task-description" maxlength="5000"></textarea></div>
                                 <div class="task-description-field"><label for="task-link">LINK (OPTIONAL)</label><input class="field" id="task-link" type="url" maxlength="2000" placeholder="https://…"></div>
                                 <button class="button button-primary" type="submit">＋ Add task</button>
                             </form>
-                        </details>
-                    </section>
+                        </section>
+                    </dialog>
+                    <dialog id="task-inspector-drawer" class="app-dialog task-inspector-drawer" aria-label="Task inspector">
+                        <div id="task-inspector-content"></div>
+                    </dialog>
+                    <dialog id="task-status-dialog" class="app-dialog task-status-dialog" aria-labelledby="task-status-dialog-heading">
+                        <form id="task-status-form" class="task-status-reason-form">
+                            <h2 id="task-status-dialog-heading">Update task status</h2>
+                            <p id="task-status-dialog-summary" class="muted"></p>
+                            <label for="task-status-reason">REASON FOR THIS PROGRESS UPDATE</label>
+                            <textarea id="task-status-reason" class="field reason-field" maxlength="500" required></textarea>
+                            <div><button id="task-status-cancel" class="button button-quiet" type="button">Cancel</button><button class="button button-primary" type="submit">Update status</button></div>
+                        </form>
+                    </dialog>
                     <section class="task-filter-panel" aria-label="Task filters and views">
-                        <div class="task-filter-topline">
-                            <div class="task-quick-filters" role="group" aria-label="Quick filter tasks by status">
-                                <button class="task-quick-filter active" type="button" data-task-status-shortcut="" aria-pressed="true">All tasks</button>
-                                <button class="task-quick-filter" type="button" data-task-status-shortcut="Not started" aria-pressed="false">Not started</button>
-                                <button class="task-quick-filter" type="button" data-task-status-shortcut="Open" aria-pressed="false">In progress</button>
-                                <button class="task-quick-filter" type="button" data-task-status-shortcut="Complete" aria-pressed="false">Completed</button>
-                            </div>
-                            <div class="task-filter-actions">
-                                <button id="task-filter-toggle" class="button task-filter-toggle" type="button" aria-expanded="false" aria-controls="task-filter-drawer">☷ Filters <span id="task-active-filter-count" class="task-active-filter-count hidden">0</span></button>
-                                <div class="task-view-toolbar">
-                                    <div class="task-view-switch" role="group" aria-label="Task view">
-                                        <button class="button task-view-button active" type="button" data-task-view="board" aria-pressed="true">☷ Kanban</button>
-                                        <button class="button task-view-button" type="button" data-task-view="list" aria-pressed="false">☰ List</button>
-                                        <button class="button task-view-button" type="button" data-task-view="calendar" aria-pressed="false">▦ Timeline</button>
-                                        <button class="button task-view-button" type="button" data-task-view="projects" aria-pressed="false">▤ Project boards</button>
-                                    </div>
-                                </div>
-                            </div>
-                        </div>
                         <details id="task-filter-drawer" class="task-filter-drawer">
                             <summary class="sr-only">Advanced task filters</summary>
                             <div class="task-filter-toolbar" aria-label="Filter tasks">
-                                <input class="field" id="task-search" type="search" placeholder="Search task, committee, assignee…">
-                                <select class="field" id="task-filter-status" aria-label="Filter by status"><option value="">All statuses</option><option value="Not started">Not started</option><option value="Open">In progress</option><option value="Complete">Completed</option></select>
-                                <select class="field" id="task-filter-priority" aria-label="Filter by priority"><option value="">All priorities</option><option>High</option><option>Medium</option><option>Low</option></select>
+                                <select class="field" id="task-filter-status" aria-label="Filter by status"><option value="">All statuses</option><option value="todo">To Do</option><option value="in_progress">Working on it</option><option value="review">In Review</option><option value="done">Done</option><option value="stuck">Stuck</option></select>
                                 <select class="field" id="task-filter-assignee" aria-label="Filter by assignee"><option value="">All assignees</option></select>
                                 <button id="task-filter-reset" class="button button-quiet" type="button">Reset filters</button>
                             </div>
@@ -475,40 +529,34 @@
                             <div id="task-calendar" class="task-calendar-grid"></div>
                         </div>
                     </details>
-                    <details id="task-kanban-view" class="task-view-collapsible" open>
-                        <summary><strong>Kanban board</strong><span>Collapse or expand the task board</span></summary>
-                        <div class="task-view-collapsible-content"><div id="event-task-list" class="event-task-list"><div class="empty-state">Tasks appear here grouped by event and status.</div></div></div>
-                    </details>
+                    <section id="task-kanban-view" class="task-views-panel" role="tabpanel" aria-label="Task items">
+                        <div id="event-task-list" class="event-task-list"><div class="empty-state">Tasks appear here when the committee loads.</div></div>
+                    </section>
                     <details class="panel task-audit-panel">
                         <summary><span><strong>Task change log</strong><small>Recent edits, resolutions, and deletions with the staff member and reason.</small></span></summary>
                         <div class="table-wrap"><table><thead><tr><th>TIME</th><th>TASK</th><th>ACTION</th><th>STAFF MEMBER</th><th>REASON</th><th>CHANGES</th></tr></thead><tbody id="task-audit-body"><tr><td class="empty-cell" colspan="6">Loading task history…</td></tr></tbody></table></div>
                     </details>
-                    <details id="task-list-view" class="panel task-list-view task-view-collapsible hidden" aria-label="Tasks in list view">
-                        <summary><strong>Task list</strong><span>Collapse or expand the task list</span></summary>
-                        <div class="task-view-collapsible-content"><div class="table-wrap"><table><thead><tr><th>TASK</th><th>COMMITTEE</th><th>STATUS</th><th>PRIORITY</th><th>ASSIGNEES</th><th>DUE DATE</th><th>LAST PROGRESS UPDATE</th><th>ACTIONS</th></tr></thead><tbody id="task-list-body"></tbody></table></div></div>
-                    </details>
+                    <section id="task-list-view" class="hidden" aria-hidden="true"><table><tbody id="task-list-body"></tbody></table></section>
                     <details id="project-mode-content" class="project-mode-content task-view-collapsible hidden">
-                        <summary><strong>Project workspaces</strong><span>Collapse or expand workspace boards</span></summary>
+                        <summary><strong>Committee boards</strong><span>Collapse or expand committee boards</span></summary>
                         <div class="task-view-collapsible-content">
-                        <div class="welcome-row"><div><h2>Project workspaces</h2><p class="muted">Organize team work into workspaces, boards, groups, and trackable items.</p></div><span class="panel-tag">STAFF WORKSPACE</span></div>
-                        <section class="project-toolbar panel" aria-label="Workspace and board controls">
-                            <label><span>Workspace</span><select id="project-workspace-select" class="field"><option value="">Select workspace</option></select></label>
-                            <label><span>Board</span><select id="project-board-select" class="field" disabled><option value="">Select board</option></select></label>
-                            <button id="project-new-workspace" class="button button-secondary" type="button">＋ Workspace</button>
+                        <div class="welcome-row"><div><h2>Committees &amp; boards</h2><p class="muted">Use committees such as Logistics, then organize optional project boards within each committee.</p></div><span class="panel-tag">STAFF WORKSPACE</span></div>
+                        <section class="project-toolbar panel" aria-label="Committee and board controls">
+                            <button id="project-new-workspace" class="button button-secondary" type="button">＋ Committee</button>
                             <button id="project-new-board" class="button button-primary" type="button" disabled>＋ Board</button>
                         </section>
                         <form id="project-create-workspace-form" class="project-create-form panel hidden">
-                            <label for="project-workspace-name-input">Workspace name</label><input id="project-workspace-name-input" class="field" maxlength="100" required placeholder="e.g. Events team">
-                            <button class="button button-primary" type="submit">Create workspace</button><button class="button button-quiet" type="button" data-cancel-project-form>Cancel</button>
+                            <label for="project-workspace-name-input">Committee name</label><input id="project-workspace-name-input" class="field" maxlength="100" required placeholder="e.g. Logistics">
+                            <button class="button button-primary" type="submit">Create committee</button><button class="button button-quiet" type="button" data-cancel-project-form>Cancel</button>
                         </form>
                         <form id="project-create-board-form" class="project-create-form panel hidden">
                             <label for="project-board-name-input">Board name</label><input id="project-board-name-input" class="field" maxlength="120" required placeholder="e.g. Semester kickoff">
                             <button class="button button-primary" type="submit">Create board</button><button class="button button-quiet" type="button" data-cancel-project-form>Cancel</button>
                         </form>
                         <section id="project-empty-state" class="panel project-empty-state">
-                            <h3 id="project-empty-state-title">Start a project workspace</h3>
-                            <p id="project-empty-state-description">Create a workspace for a team, then add a board to organize its work.</p>
-                            <button class="button button-primary" type="button" data-create-workspace>＋ Create workspace</button>
+                            <h3 id="project-empty-state-title">Set up your committees</h3>
+                            <p id="project-empty-state-description">Create a committee such as Logistics, then add a board or create events and tasks under it.</p>
+                            <button class="button button-primary" type="button" data-create-workspace>＋ Create committee</button>
                             <button class="button button-primary hidden" type="button" data-create-board>＋ Create first board</button>
                         </section>
                         <section id="project-board-view" class="project-board-view hidden">
@@ -561,7 +609,7 @@
                         <div id="pos-access-list" class="pos-access-list" aria-live="polite"><p class="muted">Loading Officers…</p></div>
                     </section>
                     <section class="panel form-panel admin-password-panel hidden" data-admin-panel="nfc">
-                        <div class="panel-heading"><div><h2>Change an account's NFC card</h2><p class="muted">Update the NFC UID for any member, officer, executive, or administrator. The previous card stops working; attendance history stays with the account.</p></div></div>
+                        <div class="panel-heading"><div><h2>Assign or replace an account's NFC card</h2><p class="muted">Link a card to a profile without one, or replace a lost card. Attendance history and account access stay with the profile.</p></div></div>
                         <form id="form-replace-nfc-card" class="stack-form">
                             <div><label for="nfc-card-guild-id">MEMBER OR STAFF GUILD ID</label><select class="field" id="nfc-card-guild-id" required><option value="">Select an account</option></select></div>
                             <div><label for="replacement-nfc-uid">NEW NFC CARD UID</label><input class="field mono-field" id="replacement-nfc-uid" type="password" maxlength="128" autocomplete="off" spellcheck="false" required placeholder="Paste UID here or scan card"><p class="field-hint">The UID is masked while entering it.</p></div>
@@ -596,6 +644,14 @@
             </div>
             <div class="pos-void-actions"><button class="button button-delete" type="submit">Void receipt</button><button class="button button-quiet" id="pos-void-close" type="button">Keep purchase</button></div>
         </form>
+    </dialog>
+    <dialog id="global-search-dialog" class="app-dialog global-search-dialog" aria-labelledby="global-search-title">
+        <div class="global-search-content">
+            <div class="global-search-heading"><h2 id="global-search-title">Quick search</h2><button id="global-search-close" class="button button-quiet" type="button" aria-label="Close quick search">×</button></div>
+            <label class="global-search-input-wrap"><span aria-hidden="true">⌕</span><input id="global-search-input" class="field" type="search" placeholder="Search tasks, events, announcements, members…" autocomplete="off"></label>
+            <div id="global-search-results" class="global-search-results" role="listbox" aria-label="Search results"><p class="global-search-hint">Start typing to search the guild workspace.</p></div>
+            <p class="global-search-shortcut"><kbd>Esc</kbd> to close</p>
+        </div>
     </dialog>
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 </body>
