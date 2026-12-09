@@ -52,6 +52,10 @@ before(async () => {
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
+        INSERT INTO events (name, event_date, points) VALUES ('Legacy migration test', '2026-10-01', 10);
+        INSERT INTO event_tasks (event_id, committee, title, priority, progress, status, created_by) VALUES
+            (1, 'Operations', 'Legacy task in progress', 'High', 45, 'Not started', 'NCGG-001'),
+            (1, 'Operations', 'Legacy completed task', 'Medium', 100, 'Not started', 'NCGG-001');
         CREATE TABLE event_task_assignees (
             task_id INTEGER NOT NULL REFERENCES event_tasks(id) ON DELETE CASCADE,
             guild_id TEXT NOT NULL, PRIMARY KEY (task_id, guild_id)
@@ -148,6 +152,20 @@ test('public members can read the roster; attendance and staff actions require a
     });
     assert.equal(login.status, 200);
     assert.equal(login.body.staff.role, 'executive');
+    const migratedTasks = await request('/api/tasks?event_id=1', undefined, 'GET');
+    assert.equal(migratedTasks.status, 200);
+    const migratedInProgress = migratedTasks.body.find((item) => item.title === 'Legacy task in progress');
+    assert.equal(migratedInProgress.workflow_status, 'in_progress');
+    assert.equal(migratedInProgress.status, 'Open');
+    assert.equal(migratedInProgress.workflow_priority, 'high');
+    const migratedDone = migratedTasks.body.find((item) => item.title === 'Legacy completed task');
+    assert.equal(migratedDone.workflow_status, 'done');
+    assert.equal(migratedDone.status, 'Complete');
+    for (const migratedTask of [migratedInProgress, migratedDone]) {
+        assert.equal((await request(`/api/tasks/${migratedTask.id}`, {
+            reason: 'Remove the temporary migration test fixture.'
+        }, 'DELETE')).status, 200);
+    }
     const workspace = await request('/api/project-workspaces', { name: 'Events team' });
     assert.equal(workspace.status, 201);
     assert.equal((await request('/api/project-workspaces', { name: '' })).status, 400);
@@ -198,11 +216,52 @@ test('public members can read the roster; attendance and staff actions require a
     });
     assert.equal(officer.status, 201);
 
+    const cardlessMember = await request('/api/members', {
+        name: 'Test Cardless Member',
+        custom_id: 'TEST-003',
+        role: 'Member',
+        tier: 'Regular'
+    });
+    assert.equal(cardlessMember.status, 201);
+    assert.equal(cardlessMember.body.has_nfc_card, false);
+    assert.equal((await request('/api/members', {
+        name: 'Reserved UID Member',
+        custom_id: 'TEST-004',
+        role: 'Member',
+        tier: 'Regular',
+        nfc_uid: 'UNASSIGNED_1234'
+    })).status, 400);
+    assert.equal((await request('/api/members', {
+        name: 'Malformed UID Member',
+        custom_id: 'TEST-005',
+        role: 'Member',
+        tier: 'Regular',
+        nfc_uid: '0x'
+    })).status, 400);
+    assert.equal((await request('/api/members/TEST-003', {
+        name: 'Updated Cardless Member',
+        role: 'Member',
+        tier: 'VIP'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/members/TEST-003', {
+        name: 'Updated Cardless Member',
+        role: 'Officer',
+        tier: 'VIP'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/members/TEST-003', {
+        name: 'Updated Cardless Member',
+        role: 'Member',
+        tier: 'VIP'
+    }, 'PATCH')).status, 200);
     const listedMembers = await request('/api/members', undefined, 'GET');
     assert.equal(listedMembers.body.find((item) => item.custom_id === 'TEST-001').tier, 'VIP');
     assert.equal(listedMembers.body.find((item) => item.custom_id === 'TEST-002').role, 'Officer');
+    assert.equal(listedMembers.body.find((item) => item.custom_id === 'TEST-003').name, 'Updated Cardless Member');
+    assert.equal(listedMembers.body.find((item) => item.custom_id === 'TEST-003').tier, 'VIP');
+    assert.equal(listedMembers.body.find((item) => item.custom_id === 'TEST-003').has_nfc_card, false);
 
     const event = await request('/api/events', {
+        workspace_id: workspace.body.id,
         name: 'Test Event',
         event_date: '2026-10-08',
         points: 10
@@ -228,10 +287,16 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(mediaResponse.headers.get('content-type'), 'image/png');
     assert.equal(await mediaResponse.text(), 'test image');
     assert.deepEqual((await request('/api/tasks', undefined, 'GET')).body, []);
+    const executiveCommitteeTask = await request('/api/tasks', {
+        committee: 'Events team',
+        title: 'Coordinate committee planning',
+        priority: 'Medium'
+    });
+    assert.equal(executiveCommitteeTask.status, 201);
     const task = await request('/api/tasks', {
         event_id: event.body.id,
         workspace_id: workspace.body.id,
-        committee: 'Logistics',
+        committee: 'Events team',
         title: 'Prepare welcome table',
         priority: 'High',
         progress: 25,
@@ -242,6 +307,14 @@ test('public members can read the roster; attendance and staff actions require a
         assignees: ['TEST-EXEC', 'TEST-002']
     });
     assert.equal(task.status, 201);
+    const generalWorkspace = (await request('/api/project-workspaces', undefined, 'GET')).body
+        .find((item) => item.name === 'General');
+    assert.equal((await request('/api/tasks', {
+        event_id: event.body.id,
+        workspace_id: generalWorkspace.id,
+        title: 'Invalid cross-committee task',
+        priority: 'Medium'
+    })).status, 400);
     const taskListUrl = `/api/tasks?event_id=${event.body.id}`;
     const standaloneTask = await request('/api/tasks', {
         committee: 'Guild-wide',
@@ -250,18 +323,54 @@ test('public members can read the roster; attendance and staff actions require a
         assignees: ['TEST-EXEC']
     });
     assert.equal(standaloneTask.status, 201);
+    const reviewTask = await request('/api/tasks', {
+        committee: 'General',
+        title: 'Review the event run sheet',
+        priority: 'urgent',
+        workflow_status: 'review',
+        points_reward: 3
+    });
+    assert.equal(reviewTask.status, 201);
+    const createdReviewTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === reviewTask.body.id);
+    assert.equal(createdReviewTask.status, 'Open');
+    assert.equal(createdReviewTask.workflow_status, 'review');
+    assert.equal(createdReviewTask.priority, 'High');
+    assert.equal(createdReviewTask.workflow_priority, 'urgent');
+    assert.equal(createdReviewTask.progress, 75);
+    assert.equal((await request(`/api/tasks/${reviewTask.body.id}`, {
+        workflow_status: 'stuck',
+        workflow_priority: 'medium',
+        reason: 'Blocked pending venue confirmation.'
+    }, 'PATCH')).status, 200);
+    const updatedReviewTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === reviewTask.body.id);
+    assert.equal(updatedReviewTask.workflow_status, 'stuck');
+    assert.equal(updatedReviewTask.workflow_priority, 'medium');
+    assert.equal(updatedReviewTask.status, 'Open');
+    assert.equal(updatedReviewTask.priority, 'Medium');
     const allTasks = await request('/api/tasks', undefined, 'GET');
     assert.equal(allTasks.status, 200);
     assert.equal(allTasks.body.find((item) => item.id === standaloneTask.body.id).event_id, null);
     const workspaceTasks = await request(`/api/tasks?workspace_id=${workspace.body.id}`, undefined, 'GET');
     assert.ok(workspaceTasks.body.some((item) => item.id === task.body.id));
     assert.ok(!workspaceTasks.body.some((item) => item.id === standaloneTask.body.id));
+    assert.equal((await request(`/api/tasks/${standaloneTask.body.id}`, {
+        event_id: event.body.id,
+        reason: 'Link this committee task to its event.'
+    }, 'PATCH')).status, 200);
+    const linkedStandaloneTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === standaloneTask.body.id);
+    assert.equal(linkedStandaloneTask.event_id, event.body.id);
+    assert.equal(linkedStandaloneTask.workspace_id, workspace.body.id);
     const assignedTasks = await request('/api/profile/tasks', undefined, 'GET');
     assert.ok(assignedTasks.body.some((item) => item.id === standaloneTask.body.id));
     assert.ok(assignedTasks.body.some((item) => item.id === task.body.id));
     assert.equal((await request(taskListUrl, undefined, 'GET')).body[0].deadline, '2026-10-12');
     let taskDetails = (await request(taskListUrl, undefined, 'GET')).body[0];
     assert.equal(taskDetails.status, 'Open');
+    assert.equal(taskDetails.workflow_status, 'in_progress');
+    assert.equal(taskDetails.workflow_priority, 'high');
     assert.deepEqual(taskDetails.assignees, ['TEST-002', 'TEST-EXEC']);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         status: 'Open'
@@ -296,9 +405,17 @@ test('public members can read the roster; attendance and staff actions require a
         deadline: '2026-10-12',
         reason: 'Restored the original schedule.'
     }, 'PATCH');
+    const guestServicesWorkspace = await request('/api/project-workspaces', { name: 'Guest Services' });
+    assert.equal(guestServicesWorkspace.status, 201);
+    assert.equal((await request(`/api/events/${event.body.id}`, {
+        workspace_id: guestServicesWorkspace.body.id,
+        reason: 'Move event operations to guest services.'
+    }, 'PATCH')).status, 200);
+    taskDetails = (await request(taskListUrl, undefined, 'GET')).body[0];
+    assert.equal(taskDetails.committee, 'Guest Services');
+    assert.equal(taskDetails.workspace_id, guestServicesWorkspace.body.id);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         title: 'Prepare the welcome table',
-        committee: 'Guest Services',
         description: 'Arrange check-in supplies.',
         link_url: 'https://example.com/welcome',
         status: 'Complete',
@@ -364,6 +481,15 @@ test('public members can read the roster; attendance and staff actions require a
     officerTask = (await request('/api/tasks', undefined, 'GET')).body
         .find((item) => item.id === officerCreatedTask.body.id);
     assert.equal(officerTask.updated_by, 'Test Officer');
+    assert.equal((await request(`/api/tasks/${executiveCommitteeTask.body.id}`, {
+        workflow_status: 'in_progress',
+        reason: 'Record progress on the existing committee task.'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request(`/api/tasks/${executiveCommitteeTask.body.id}`, {
+        workspace_id: guestServicesWorkspace.body.id,
+        event_id: null,
+        reason: 'Attempt to move a committee task.'
+    }, 'PATCH')).status, 403);
     const officerTasks = await request('/api/profile/tasks', undefined, 'GET');
     assert.ok(officerTasks.body.some((item) => item.id === task.body.id && item.submitted === 0));
     const submissionUrl = `/api/profile/tasks/${task.body.id}/submission`;
@@ -420,6 +546,9 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(tasks.body[0].attachments.length, 2);
     assert.equal(tasks.body[0].subtasks.length, 1);
     assert.equal(tasks.body[0].subtasks[0].completed, 1);
+    assert.equal((await request(`/api/tasks/${standaloneTask.body.id}`, {
+        reason: 'Remove the event-link test task.'
+    }, 'DELETE')).status, 200);
     assert.equal((await request(`/api/tasks/${task.body.id}`, undefined, 'DELETE')).status, 400);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         reason: 'This task was created in error and has been superseded.'
@@ -435,6 +564,11 @@ test('public members can read the roster; attendance and staff actions require a
     const updatedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) &&
         entry.action === 'updated' && entry.reason === 'Adjusted the timeline after confirming venue access.');
     assert.equal(updatedTaskLog.actor_id, 'TEST-EXEC');
+    const eventLinkLog = taskAudit.body.find((entry) => String(entry.task_id) === String(standaloneTask.body.id) &&
+        entry.action === 'updated' && entry.reason === 'Link this committee task to its event.');
+    assert.ok(JSON.parse(eventLinkLog.changes_json).some((change) =>
+        change.field === 'event_id' && change.before === null && change.after === event.body.id
+    ));
     const resolvedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) && entry.action === 'resolved');
     assert.equal(resolvedTaskLog.actor_id, 'TEST-EXEC');
     assert.equal(resolvedTaskLog.reason, 'The welcome area is ready and the task is complete.');
@@ -512,7 +646,6 @@ test('public members can read the roster; attendance and staff actions require a
     })).status, 200);
     const memberQuest = await request('/api/tasks', {
         workspace_id: workspace.body.id,
-        committee: 'Guild-wide',
         title: 'Welcome quest',
         priority: 'Medium',
         points_reward: 3,
@@ -660,6 +793,16 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(officerLogin.status, 200);
     const officerRoster = await request('/api/members', undefined, 'GET');
     assert.equal(officerRoster.body.find((item) => item.custom_id === 'TEST-001').nfc_uid, undefined);
+    assert.equal((await request('/api/members/TEST-003', {
+        name: 'Officer Updated Cardless Member',
+        role: 'Member',
+        tier: 'VIP'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/members/TEST-003', {
+        name: 'Officer Updated Cardless Member',
+        role: 'Officer',
+        tier: 'VIP'
+    }, 'PATCH')).status, 403);
     assert.equal((await request('/api/staff/password', {
         guild_id: 'TEST-002',
         password: 'new-officer-password'
@@ -692,6 +835,14 @@ test('administrator can replace cards for any account while retaining account hi
         guild_id: 'NCGG-001',
         password: 'test-admin-password'
     });
+    const cardlessAdminEntry = (await request('/api/members', undefined, 'GET')).body
+        .find((member) => member.custom_id === 'TEST-003');
+    assert.equal(cardlessAdminEntry.has_nfc_card, false);
+    assert.equal(cardlessAdminEntry.nfc_uid, null);
+    assert.equal((await request('/api/staff/password', {
+        guild_id: 'TEST-003',
+        password: 'test-cardless-password'
+    })).status, 200);
     const historicalEvent = (await request('/api/events', undefined, 'GET')).body
         .find((event) => event.name === 'Test Event');
     assert.ok(historicalEvent);
@@ -699,10 +850,13 @@ test('administrator can replace cards for any account while retaining account hi
     assert.equal((await request('/api/members/TEST-001/nfc-card', { nfc_uid: '' }, 'PATCH')).status, 400);
     assert.equal((await request('/api/members/UNKNOWN/nfc-card', { nfc_uid: 'DEADBEEF' }, 'PATCH')).status, 404);
     assert.equal((await request('/api/members/TEST-001/nfc-card', { nfc_uid: 'DE:AD-BE:EF' }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/members/TEST-003/nfc-card', { nfc_uid: 'A1B2C3D4' }, 'PATCH')).status, 200);
 
     let adminRoster = await request('/api/members', undefined, 'GET');
     assert.equal(adminRoster.body.find((member) => member.custom_id === 'TEST-001').nfc_uid, 'DEADBEEF');
     assert.equal(adminRoster.body.find((member) => member.custom_id === 'TEST-001').points, 15);
+    assert.equal(adminRoster.body.find((member) => member.custom_id === 'TEST-003').nfc_uid, 'A1B2C3D4');
+    assert.equal(adminRoster.body.find((member) => member.custom_id === 'TEST-003').has_nfc_card, true);
     const historicalReport = await request(`/api/events/${historicalEvent.id}/attendance-report`, undefined, 'GET');
     assert.equal(historicalReport.status, 200);
     assert.equal(historicalReport.body.attendee_count, 2);
@@ -713,6 +867,9 @@ test('administrator can replace cards for any account while retaining account hi
     assert.equal(memberProfile.body.attendance.length, 1);
     assert.equal(memberProfile.body.profile.points, 15);
 
+    await request('/api/auth/login', { guild_id: 'NCGG-001', password: 'test-admin-password' });
+    await request('/api/auth/login', { guild_id: 'TEST-003', password: 'test-cardless-password' });
+    assert.equal((await request('/api/auth/me', undefined, 'GET')).body.staff.role, 'member');
     await request('/api/auth/login', { guild_id: 'NCGG-001', password: 'test-admin-password' });
     const replacementCardEvent = await request('/api/events', {
         name: 'Replacement card test',
