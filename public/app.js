@@ -57,16 +57,21 @@ const formatMerchPrice = (priceCents) => new Intl.NumberFormat(undefined, {
 }).format(Number(priceCents) / 100);
 let pointAdjustments = [];
 let announcements = [];
+const expandedAnnouncementIds = new Set();
 let eventTasks = [];
 let projectWorkspaces = [];
 let projectBoards = [];
 let projectBoard = null;
 let taskCalendarDate = getGuildCalendarStart();
 let archivedTasksView = false;
+let pendingTaskStatusChange = null;
+let taskFilterMine = false;
+let taskFilterOverdue = false;
+let taskInspectorTaskId = null;
 let activityCalendarDate = getGuildCalendarStart();
 let activityCalendarSelectedDate = getGuildDateString();
 let activityCalendarView = 'month';
-let taskView = 'board';
+let taskView = 'table';
 let eventScope = 'active';
 let currentView = 'member';
 let authenticatedStaff = null;
@@ -185,8 +190,10 @@ async function refreshData(syncQueue = true) {
         announcements = nextAnnouncements;
         pointAdjustments = ['officer', 'executive', 'admin'].includes(currentView) ? await api('/api/points/adjustments') : [];
         const snapshots = { events, attendance };
-        if (currentView === 'admin' && members.every((member) => typeof member.nfc_uid === 'string')) {
-            snapshots.members = members;
+        if (currentView === 'admin') {
+            snapshots.members = members.filter((member) =>
+                member.has_nfc_card !== false && typeof member.nfc_uid === 'string'
+            );
         }
         await window.offlineStore.saveSnapshots(snapshots);
         renderDashboard();
@@ -272,7 +279,7 @@ function renderStaffPasswordOptions() {
     for (const select of selects) {
         const selected = select.value;
         select.innerHTML = '<option value="">Select an account</option>' + accounts.map((member) =>
-            `<option value="${escapeHtml(member.custom_id)}">${escapeHtml(member.name)} · ${escapeHtml(member.custom_id)} · ${escapeHtml(member.role)}</option>`
+            `<option value="${escapeHtml(member.custom_id)}">${escapeHtml(member.name)} · ${escapeHtml(member.custom_id)} · ${escapeHtml(member.role)}${select.id === 'nfc-card-guild-id' ? (member.has_nfc_card ? ' · card linked' : ' · no card yet') : ''}</option>`
         ).join('');
         if (accounts.some((member) => member.custom_id === selected)) select.value = selected;
     }
@@ -281,7 +288,6 @@ function renderStaffPasswordOptions() {
 function renderAnnouncements() {
     const container = document.getElementById('announcements-list');
     const countLabel = document.getElementById('announcement-count');
-    const expandedIds = new Set(Array.from(container.querySelectorAll('.announcement-card[open]'), (card) => card.dataset.announcementId));
     const searchTerm = document.getElementById('announcement-search').value.trim().toLocaleLowerCase();
     const selectedRole = document.getElementById('announcement-role-filter').value.toLocaleLowerCase();
     const fromDate = document.getElementById('announcement-date-from').value;
@@ -317,7 +323,7 @@ function renderAnnouncements() {
             ? date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
             : '';
         const announcementId = Number(announcement.id);
-        const expanded = expandedIds.has(String(announcementId));
+        const expanded = expandedAnnouncementIds.has(announcementId);
         const reactionCounts = announcement.reaction_counts || {};
         const visibleReactions = [...new Set([
             ...ANNOUNCEMENT_REACTIONS.filter((reaction) =>
@@ -329,22 +335,17 @@ function renderAnnouncements() {
             ...(announcement.user_reaction ? [announcement.user_reaction] : [])
         ])];
         const pickerOpen = openAnnouncementReactionPickers.has(announcementId);
-        return `<details class="panel announcement-card" data-announcement-id="${announcementId}"${expanded ? ' open' : ''}>
-            <summary class="announcement-summary">
+        const preview = String(announcement.body || '').replace(/\s+/g, ' ').trim();
+        return `<article class="panel announcement-card" data-announcement-id="${announcementId}">
+            <button class="announcement-summary" type="button" data-toggle-announcement="${announcementId}" aria-expanded="${expanded}">
                 <span class="announcement-heading">
                     <span class="announcement-title">${escapeHtml(announcement.title)}</span>
-                    <span class="announcement-meta">${escapeHtml(announcement.author_name)} · ${escapeHtml(announcement.author_role)}${dateText ? ` · ${escapeHtml(dateText)}` : ''}</span>
+                    <span class="announcement-meta"><span class="announcement-role-pill">${escapeHtml(announcement.author_role)}</span><span>${escapeHtml(announcement.author_name)}${dateText ? ` · ${escapeHtml(dateText)}` : ''}</span></span>
+                    <span class="announcement-preview">${escapeHtml(preview)}</span>
                 </span>
-                <span class="announcement-expand" aria-hidden="true"></span>
-            </summary>
-            <div class="announcement-expanded">
-                <p class="announcement-body">${escapeHtml(announcement.body)}</p>
-                ${announcement.media_type?.startsWith('image/')
-        ? `<img class="announcement-media" src="/api/announcements/${announcementId}/media" alt="${escapeHtml(announcement.media_filename || 'Announcement image')}" loading="lazy">`
-        : announcement.media_type?.startsWith('video/')
-            ? `<video class="announcement-media" controls preload="metadata"><source src="/api/announcements/${announcementId}/media" type="${escapeHtml(announcement.media_type)}">Your browser cannot play this video.</video>`
-            : ''}
-                <div class="announcement-reactions" role="group" aria-label="Reactions">
+                <span class="announcement-expand${expanded ? ' expanded' : ''}" aria-hidden="true"></span>
+            </button>
+            <div class="announcement-reactions" role="group" aria-label="Reactions">
                 ${visibleReactions.map((reaction) => {
                     const count = Number(reactionCounts[reaction] || 0);
                     const selected = announcement.user_reaction === reaction;
@@ -352,19 +353,26 @@ function renderAnnouncements() {
                         <span aria-hidden="true">${reaction}</span><span>${count}</span>
                     </button>`;
                 }).join('')}
-                    <button class="announcement-add-reaction" type="button" data-reaction-picker="${announcementId}" aria-expanded="${pickerOpen}" aria-label="${pickerOpen ? 'Close' : 'Add'} an emoji reaction">＋</button>
-                </div>
-                ${pickerOpen ? `<div class="announcement-emoji-picker" role="group" aria-label="Choose an emoji reaction">${ANNOUNCEMENT_REACTIONS.map((reaction) =>
-                    `<button class="announcement-emoji-option${announcement.user_reaction === reaction ? ' selected' : ''}" type="button" data-announcement-reaction="${announcementId}" data-reaction="${reaction}" aria-label="React with ${reaction}" aria-pressed="${announcement.user_reaction === reaction}"${pendingAnnouncementReactions.has(announcementId) ? ' disabled' : ''}>${reaction}</button>`
-                ).join('')}
-                    <div class="announcement-custom-reaction">
-                        <label for="announcement-custom-reaction-${announcementId}">Use any emoji</label>
-                        <div><input class="field" id="announcement-custom-reaction-${announcementId}" type="text" maxlength="32" inputmode="text" placeholder="Paste an emoji" aria-label="Enter a custom emoji reaction" data-custom-reaction-input="${announcementId}">
-                        <button class="button button-secondary" type="button" data-custom-reaction="${announcementId}"${pendingAnnouncementReactions.has(announcementId) ? ' disabled' : ''}>React</button></div>
-                    </div>
-                </div>` : ''}
+                <button class="announcement-add-reaction" type="button" data-reaction-picker="${announcementId}" aria-expanded="${pickerOpen}" aria-label="${pickerOpen ? 'Close' : 'Add'} an emoji reaction">＋</button>
             </div>
-        </details>`;
+            ${pickerOpen ? `<div class="announcement-emoji-picker" role="group" aria-label="Choose an emoji reaction">${ANNOUNCEMENT_REACTIONS.map((reaction) =>
+                `<button class="announcement-emoji-option${announcement.user_reaction === reaction ? ' selected' : ''}" type="button" data-announcement-reaction="${announcementId}" data-reaction="${reaction}" aria-label="React with ${reaction}" aria-pressed="${announcement.user_reaction === reaction}"${pendingAnnouncementReactions.has(announcementId) ? ' disabled' : ''}>${reaction}</button>`
+            ).join('')}
+                <div class="announcement-custom-reaction">
+                    <label for="announcement-custom-reaction-${announcementId}">Use any emoji</label>
+                    <div><input class="field" id="announcement-custom-reaction-${announcementId}" type="text" maxlength="32" inputmode="text" placeholder="Paste an emoji" aria-label="Enter a custom emoji reaction" data-custom-reaction-input="${announcementId}">
+                    <button class="button button-secondary" type="button" data-custom-reaction="${announcementId}"${pendingAnnouncementReactions.has(announcementId) ? ' disabled' : ''}>React</button></div>
+                </div>
+            </div>` : ''}
+            <div class="announcement-expanded${expanded ? '' : ' hidden'}">
+                <p class="announcement-body">${escapeHtml(announcement.body)}</p>
+                ${announcement.media_type?.startsWith('image/')
+        ? `<img class="announcement-media" src="/api/announcements/${announcementId}/media" alt="${escapeHtml(announcement.media_filename || 'Announcement image')}" loading="lazy">`
+        : announcement.media_type?.startsWith('video/')
+            ? `<video class="announcement-media" controls preload="metadata"><source src="/api/announcements/${announcementId}/media" type="${escapeHtml(announcement.media_type)}">Your browser cannot play this video.</video>`
+            : ''}
+            </div>
+        </article>`;
     }).join('');
 }
 
@@ -460,6 +468,7 @@ async function loadProjectBoards(workspaceId, selectedBoardId = '') {
 async function loadProjectWorkspaces(selectedWorkspaceId = '') {
     projectWorkspaces = await api('/api/project-workspaces');
     updateTaskWorkspaceOptions();
+    renderEvents();
     const select = document.getElementById('project-workspace-select');
     select.innerHTML = '<option value="">Select workspace</option>' + projectWorkspaces.map((workspace) =>
         `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
@@ -478,46 +487,76 @@ async function loadProjectWorkspaces(selectedWorkspaceId = '') {
 async function loadProjectWorkspaceOptions() {
     projectWorkspaces = await api('/api/project-workspaces');
     updateTaskWorkspaceOptions();
+    renderEvents();
 }
 
 function updateTaskWorkspaceOptions() {
     const select = document.getElementById('task-workspace-create');
     if (select) {
         const selected = select.value;
-        select.innerHTML = '<option value="">No workspace</option>' + projectWorkspaces.map((workspace) =>
+        select.innerHTML = '<option value="">Select a committee</option>' + projectWorkspaces.map((workspace) =>
             `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
         ).join('');
         if (projectWorkspaces.some((workspace) => String(workspace.id) === selected)) select.value = selected;
+        else if (!selected) {
+            const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+            if (general) select.value = String(general.id);
+        }
     }
     const filter = document.getElementById('task-workspace-filter');
-    if (!filter) return;
-    const selectedFilter = filter.value;
-    filter.innerHTML = '<option value="">All workspaces</option>' + projectWorkspaces.map((workspace) =>
-        `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
-    ).join('');
-    if (projectWorkspaces.some((workspace) => String(workspace.id) === selectedFilter)) filter.value = selectedFilter;
+    if (filter) {
+        const selectedFilter = filter.value;
+        filter.innerHTML = '<option value="">All committees</option>' + projectWorkspaces.map((workspace) =>
+            `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
+        ).join('');
+        if (projectWorkspaces.some((workspace) => String(workspace.id) === selectedFilter)) filter.value = selectedFilter;
+    }
+    const eventWorkspace = document.getElementById('event-workspace');
+    if (eventWorkspace) {
+        const selectedEventWorkspace = eventWorkspace.value;
+        eventWorkspace.innerHTML = '<option value="">Select a committee</option>' + projectWorkspaces.map((workspace) =>
+            `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
+        ).join('');
+        if (projectWorkspaces.some((workspace) => String(workspace.id) === selectedEventWorkspace)) eventWorkspace.value = selectedEventWorkspace;
+        else if (!selectedEventWorkspace) {
+            const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+            if (general) eventWorkspace.value = String(general.id);
+        }
+    }
+    renderTaskEventOptions();
 }
 
 function renderTaskEventOptions() {
     const select = document.getElementById('task-event-select');
     if (!select) return;
     const selected = select.value;
-    select.innerHTML = '<option value="">All events</option>' + events.map((event) =>
-        `<option value="${Number(event.id)}">${escapeHtml(event.name)} · ${escapeHtml(event.event_date)}</option>`
+    const workspaceFilter = document.getElementById('task-workspace-filter').value;
+    const visibleEvents = events.filter((event) =>
+        !workspaceFilter || String(event.workspace_id) === workspaceFilter
+    );
+    select.innerHTML = '<option value="">All events</option>' + visibleEvents.map((event) =>
+        `<option value="${Number(event.id)}">${escapeHtml(event.workspace_name || 'Unassigned committee')} / ${escapeHtml(event.name)} · ${escapeHtml(event.event_date)}</option>`
     ).join('');
-    if (events.some((event) => String(event.id) === selected)) select.value = selected;
+    if (visibleEvents.some((event) => String(event.id) === selected)) select.value = selected;
+    else select.value = '';
     const selectedEvent = events.find((event) => String(event.id) === select.value);
     const note = document.getElementById('task-selected-event-note');
     if (note) note.textContent = selectedEvent
-        ? `${selectedEvent.event_date}${selectedEvent.closed_at ? ' · Closed event' : ' · Active event'}`
-        : 'All events · independent tasks included';
+        ? `${selectedEvent.workspace_name || 'Unassigned committee'} / ${selectedEvent.name} · ${selectedEvent.event_date}`
+        : 'All events · committee-level tasks included';
     const createSelect = document.getElementById('task-event-create');
     if (createSelect) {
         const createValue = createSelect.value;
-        createSelect.innerHTML = '<option value="">General task (not event-linked)</option>' + events.map((event) =>
-            `<option value="${Number(event.id)}">${escapeHtml(event.name)} · ${escapeHtml(event.event_date)}</option>`
+        const createWorkspaceId = document.getElementById('task-workspace-create').value;
+        const canAssignCommittee = ['executive', 'admin'].includes(currentView);
+        const committeeEvents = events.filter((event) =>
+            event.workspace_id && (!canAssignCommittee || String(event.workspace_id) === createWorkspaceId)
+        );
+        createSelect.innerHTML = `<option value="">${canAssignCommittee ? 'Committee task (not event-linked)' : 'General committee task (not event-linked)'}</option>` + committeeEvents.map((event) =>
+            `<option value="${Number(event.id)}">${escapeHtml(event.workspace_name || 'Committee')} / ${escapeHtml(event.name)} · ${escapeHtml(event.event_date)}</option>`
         ).join('');
-        if (events.some((event) => String(event.id) === createValue)) createSelect.value = createValue;
+        if (committeeEvents.some((event) => String(event.id) === createValue)) createSelect.value = createValue;
+        else createSelect.value = '';
     }
 }
 
@@ -549,10 +588,62 @@ async function loadEventTasks() {
         archiveButton.textContent = archivedTasksView ? 'View active tasks' : 'View archived';
         archiveButton.setAttribute('aria-pressed', String(archivedTasksView));
         renderEventTasks();
+        if (document.getElementById('task-inspector-drawer').open && taskInspectorTaskId !== null) {
+            renderTaskInspector();
+        }
         void loadTaskAuditLog();
     } catch (error) {
         container.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
     }
+}
+
+const TASK_WORKFLOW_STATUSES = [
+    { value: 'in_progress', label: 'Working on it', legacy: 'Open' },
+    { value: 'todo', label: 'To Do', legacy: 'Not started' },
+    { value: 'review', label: 'In Review', legacy: 'Open' },
+    { value: 'done', label: 'Done', legacy: 'Complete' },
+    { value: 'stuck', label: 'Stuck', legacy: 'Open' }
+];
+const TASK_WORKFLOW_PRIORITIES = [
+    { value: 'urgent', label: 'Critical', legacy: 'High' },
+    { value: 'high', label: 'High', legacy: 'High' },
+    { value: 'medium', label: 'Medium', legacy: 'Medium' },
+    { value: 'low', label: 'Low', legacy: 'Low' }
+];
+
+function getTaskWorkflowStatus(task) {
+    const raw = String(task.workflow_status || task.status || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+    const aliases = {
+        not_started: 'todo',
+        to_do: 'todo',
+        open: 'in_progress',
+        working_on_it: 'in_progress',
+        in_review: 'review',
+        complete: 'done',
+        completed: 'done'
+    };
+    const status = aliases[raw] || raw;
+    if (TASK_WORKFLOW_STATUSES.some((item) => item.value === status)) return status;
+    return Number(task.progress) >= 100 ? 'done' : Number(task.progress) > 0 ? 'in_progress' : 'todo';
+}
+
+function getTaskWorkflowPriority(task) {
+    const raw = String(task.workflow_priority || task.priority || 'medium').trim().toLowerCase();
+    return raw === 'critical' ? 'urgent'
+        : TASK_WORKFLOW_PRIORITIES.some((item) => item.value === raw) ? raw
+            : raw === 'high' ? 'high' : raw === 'low' ? 'low' : 'medium';
+}
+
+function taskStatusLabel(status) {
+    return TASK_WORKFLOW_STATUSES.find((item) => item.value === status)?.label || 'To Do';
+}
+
+function taskLegacyStatus(status) {
+    return TASK_WORKFLOW_STATUSES.find((item) => item.value === status)?.legacy || 'Not started';
+}
+
+function taskLegacyPriority(priority) {
+    return TASK_WORKFLOW_PRIORITIES.find((item) => item.value === priority)?.legacy || 'Medium';
 }
 
 function promptTaskChangeReason(action) {
@@ -564,6 +655,16 @@ function promptTaskChangeReason(action) {
         return null;
     }
     return reason;
+}
+
+function openTaskStatusDialog(task, nextStatus) {
+    const currentStatus = getTaskWorkflowStatus(task);
+    pendingTaskStatusChange = { taskId: Number(task.id), nextStatus };
+    document.getElementById('task-status-dialog-summary').textContent =
+        `${task.title} · ${taskStatusLabel(currentStatus)} → ${taskStatusLabel(nextStatus)}`;
+    document.getElementById('task-status-reason').value = '';
+    document.getElementById('task-status-dialog').showModal();
+    document.getElementById('task-status-reason').focus();
 }
 
 function formatTaskAuditChanges(entry) {
@@ -606,12 +707,13 @@ async function loadTaskAuditLog() {
     }
 }
 
-function renderEventTasks() {
+function renderEventTasksLegacy() {
     const container = document.getElementById('event-task-list');
-    const collapsedGroups = new Set(Array.from(
-        container.querySelectorAll('.task-event-group:not([open])'),
-        (group) => group.dataset.groupKey
+    const collapsedLaneKeys = new Set(Array.from(
+        container.querySelectorAll('.task-assignee-lane:not([open])'),
+        (lane) => lane.dataset.assigneeKey
     ));
+    const waitingListWasOpen = container.querySelector('.task-waiting-list')?.open ?? false;
     const expandedTaskIds = new Set(Array.from(
         container.querySelectorAll('.task-details[open]'),
         (details) => details.closest('[data-task-card]')?.dataset.taskCard
@@ -649,40 +751,27 @@ function renderEventTasks() {
         `<button class="task-active-filter" type="button" data-task-clear-filter="${id}" aria-label="Clear ${label} filter">${escapeHtml(label)}: ${escapeHtml(value)} <span aria-hidden="true">×</span></button>`
     ).join('');
     document.getElementById('task-active-filters').classList.toggle('hidden', activeFilters.length === 0);
-    document.querySelectorAll('[data-task-status-shortcut]').forEach((button) => {
-        const selected = button.dataset.taskStatusShortcut === statusFilter;
-        button.classList.toggle('active', selected);
-        button.setAttribute('aria-pressed', String(selected));
-    });
-    const lanes = [
-        { status: 'Not started', label: 'Not started', className: 'todo' },
-        { status: 'Open', label: 'In progress', className: 'in-progress' },
-        { status: 'Complete', label: 'Completed', className: 'done' }
-    ];
+    const completedCount = visibleTasks.filter((task) => statusForTask(task) === 'Complete').length;
     const totalProgress = visibleTasks.length
         ? Math.round(visibleTasks.reduce((total, task) => total + (statusForTask(task) === 'Complete' ? 100 : Number(task.progress || 0)), 0) / visibleTasks.length)
         : 0;
-    const taskGroups = new Map();
-    for (const task of eventTasks) {
-        const key = `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}:${task.committee}`;
-        if (!taskGroups.has(key)) {
-            taskGroups.set(key, {
-                name: task.committee,
-                context: `${task.workspace_name || 'No workspace'} · ${task.event_name || 'General tasks'}`,
-                tasks: []
-            });
-        }
-        taskGroups.get(key).tasks.push(task);
-    }
-    const laneMarkup = Array.from(taskGroups, ([key, group]) => {
-        const groupVisibleTasks = visibleTasks.filter((task) =>
-            `${String(task.workspace_id || 'none')}:${String(task.event_id || 'general')}:${task.committee}` === key
-        );
-        const groupLanes = lanes.map((lane) => {
-        const tasks = groupVisibleTasks.filter((task) => statusForTask(task) === lane.status);
-        const cards = tasks.map((task) => {
+    document.getElementById('task-summary-pill').textContent =
+        `${totalProgress}% · ${visibleTasks.length} ${visibleTasks.length === 1 ? 'task' : 'tasks'}`;
+    const selectedWorkspace = projectWorkspaces.find((workspace) =>
+        String(workspace.id) === document.getElementById('task-workspace-filter').value
+    );
+    const selectedEvent = events.find((item) => String(item.id) === document.getElementById('task-event-select').value);
+    document.getElementById('task-breadcrumb').textContent =
+        `NCGG / ${selectedWorkspace?.name || 'All committees'} / ${selectedEvent?.name || 'All events'}`;
+    const lanes = [
+        { status: 'Not started', label: 'To Do', className: 'todo' },
+        { status: 'Open', label: 'In progress', className: 'in-progress' },
+        { status: 'Complete', label: 'Done', className: 'done' }
+    ];
+    const renderTaskCard = (task, waiting = false, laneKey = 'waiting') => {
             const taskId = Number(task.id);
-            const formId = `task-update-${taskId}`;
+            const cardKey = encodeURIComponent(String(laneKey));
+            const formId = `task-update-${taskId}-${cardKey}`;
             const priority = String(task.priority || 'Medium');
             const status = statusForTask(task);
             const taskAssigneeIds = task.assignees || [];
@@ -699,29 +788,30 @@ function renderEventTasks() {
                 : '—';
             const detailCount = `${completedSubtasks}/${subtasks.length} steps · ${comments.length} comments · ${attachments.length + (task.link_url ? 1 : 0)} files`;
             const assigneeDisplay = taskMembers.filter((member) => taskAssigneeIds.includes(member.custom_id));
+            const stepCount = Math.max(3, Math.min(5, subtasks.length || 3));
+            const completeSteps = subtasks.length
+                ? Math.round(completedSubtasks / subtasks.length * stepCount)
+                : Math.round(progress / 100 * stepCount);
 
-            return `<article class="task-board-card" id="task-row-${taskId}" data-task-card="${taskId}">
+            return `<article class="task-board-card${waiting ? ' task-waiting-card' : ''}" id="task-row-${taskId}-${cardKey}" data-task-card="${taskId}" draggable="true" aria-label="Task: ${escapeHtml(task.title)}">
                 <form id="${formId}" data-task-update="${taskId}"></form>
                 <div class="task-card-topline">
                     <span class="task-committee-label">${escapeHtml(task.committee)}</span>
-                    <span class="task-priority-badge priority-${priority.toLowerCase()}"><span aria-hidden="true"></span>${escapeHtml(priority)}</span>
+                    <span class="task-card-badges">
+                        <button class="task-status-pill status-${status.toLowerCase().replace(/\s+/g, '-')}" type="button" data-task-status-action="${taskId}" aria-label="Change status from ${escapeHtml(status)} for ${escapeHtml(task.title)}" title="Click to move this task to the next status">${status === 'Complete' ? 'Done' : status === 'Open' ? 'In progress' : 'To Do'}</button>
+                        <span class="task-priority-badge priority-${priority.toLowerCase()}"><span aria-hidden="true"></span>${escapeHtml(priority)}</span>
+                    </span>
                 </div>
                 <h3 class="task-card-title">${escapeHtml(task.title)}</h3>
+                <p class="task-card-context">${escapeHtml(task.workspace_name || task.committee || 'General')} / ${escapeHtml(task.event_name || 'Committee-level task')}</p>
                 ${task.description ? `<p class="task-card-description">${escapeHtml(task.description)}</p>` : ''}
-                <div class="task-card-progress"><div><span>Progress</span><strong>${progress}%</strong></div><progress max="100" value="${progress}" aria-label="Task progress ${progress}%"></progress></div>
+                <div class="task-card-progress"><div><span>${subtasks.length ? `${completedSubtasks}/${subtasks.length} steps` : 'Progress'}</span><strong>${progress}%</strong></div><span class="task-step-indicator" role="img" aria-label="${progress}% progress">${Array.from({ length: stepCount }, (_, index) => `<i${index < completeSteps ? ' class="complete"' : ''}></i>`).join('')}</span></div>
                 <div class="task-card-meta">
                     <span class="task-card-deadline${isOverdue ? ' overdue' : ''}">${task.deadline ? `${isOverdue ? 'Overdue · ' : 'Due '}${escapeHtml(formatGuildDate(task.deadline))}` : 'No deadline'}</span>
-                    <span class="task-card-updated">Progress updated by ${escapeHtml(task.progress_updated_by || task.created_by || '—')} · ${escapeHtml(lastUpdatedText)}</span>
                     <span class="task-card-assignees" aria-label="${assigneeDisplay.length ? 'Assigned to ' + assigneeDisplay.map((member) => member.name).join(', ') : 'Unassigned'}">
                         ${assigneeDisplay.length ? assigneeDisplay.slice(0, 3).map((member) => `<span class="task-assignee-avatar" title="${escapeHtml(member.name)}">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>`).join('') : '<span class="task-unassigned">Unassigned</span>'}
                         ${assigneeDisplay.length > 3 ? `<span class="task-assignee-extra">+${assigneeDisplay.length - 3}</span>` : ''}
                     </span>
-                </div>
-                <div class="task-card-actions">
-                    <select class="field task-status-select status-${status.toLowerCase().replace(/\s+/g, '-')}" name="status" form="${formId}" aria-label="Status for ${escapeHtml(task.title)}">
-                        ${[['Not started', 'Not started'], ['Open', 'In progress'], ['Complete', 'Completed']].map(([value, label]) => `<option value="${value}"${status === value ? ' selected' : ''}>${label}</option>`).join('')}
-                    </select>
-                    <button class="button task-save-button" type="submit" form="${formId}">Save</button>
                 </div>
                 <details class="task-details"${expandedTaskIds.has(String(taskId)) ? ' open' : ''}>
                     <summary><span>${detailCount}</span><span class="task-card-details-toggle">Details</span></summary>
@@ -739,14 +829,18 @@ function renderEventTasks() {
                                     ${taskMembers.map((member) => `<option value="${escapeHtml(member.custom_id)}"${taskAssigneeIds.includes(member.custom_id) ? ' selected' : ''}>${escapeHtml(member.name)} · ${escapeHtml(member.custom_id)} · ${escapeHtml(member.role)}</option>`).join('')}
                                 </select><small>Hold Ctrl (Windows) or Command (Mac) to select more than one.</small></label>
                             </div>
+                            <p class="task-card-updated">Progress updated by ${escapeHtml(task.progress_updated_by || task.created_by || '—')} · ${escapeHtml(lastUpdatedText)}</p>
+                            <button class="button button-secondary task-save-settings" type="submit" form="${formId}">Save schedule &amp; ownership</button>
                         </section>
                         <section class="task-edit-section"><h4>Edit task</h4>
                             <form class="task-edit-form" data-task-edit="${taskId}">
                                 <label>TASK TITLE<input class="field" name="title" maxlength="160" required value="${escapeHtml(task.title)}"></label>
-                                <label>COMMITTEE<input class="field" name="committee" maxlength="100" required value="${escapeHtml(task.committee)}"${['executive', 'admin'].includes(currentView) ? '' : ' disabled'}></label>
-                                <label>WORKSPACE<select class="field" name="workspace_id"><option value="">No workspace</option>${projectWorkspaces.map((workspace) =>
+                                <label>COMMITTEE<select class="field" name="workspace_id"${['executive', 'admin'].includes(currentView) ? '' : ' disabled'}><option value="">Select a committee</option>${projectWorkspaces.map((workspace) =>
                                     `<option value="${Number(workspace.id)}"${String(task.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
                                 ).join('')}</select></label>
+                                <label>EVENT<select class="field" name="event_id"><option value="">Committee-level task</option>${events.filter((item) =>
+                                    String(item.workspace_id) === String(task.workspace_id)
+                                ).map((item) => `<option value="${Number(item.id)}"${String(task.event_id) === String(item.id) ? ' selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.event_date)}</option>`).join('')}</select></label>
                                 <label>QUEST REWARD (POINTS)<input class="field" name="points_reward" type="number" min="1" max="10000" step="1" required value="${Number(task.points_reward || 1)}"></label>
                                 <label class="task-edit-wide">DETAILS<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
                                 <label class="task-edit-wide">LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
@@ -788,27 +882,58 @@ function renderEventTasks() {
                     </div>
                 </details>
             </article>`;
+    };
+    const assignedGroups = new Map();
+    for (const task of visibleTasks) {
+        const assigneeIds = [...new Set(task.assignees || [])]
+            .filter((id) => members.some((member) => member.custom_id === id));
+        if (!assigneeIds.length) continue;
+        assigneeIds.forEach((id) => {
+            if (!assignedGroups.has(id)) assignedGroups.set(id, { ids: [id], tasks: [] });
+            assignedGroups.get(id).tasks.push(task);
+        });
+    }
+    const assigneeLanes = Array.from(assignedGroups.entries())
+        .sort(([, left], [, right]) => {
+            const leftName = members.find((member) => member.custom_id === left.ids[0])?.name || '';
+            const rightName = members.find((member) => member.custom_id === right.ids[0])?.name || '';
+            return leftName.localeCompare(rightName);
+        })
+        .map(([key, group]) => {
+        const assignedMembers = group.ids.map((id) => members.find((member) => member.custom_id === id)).filter(Boolean);
+        const member = assignedMembers[0];
+        const done = group.tasks.filter((task) => statusForTask(task) === 'Complete').length;
+        const percentage = Math.round(done / group.tasks.length * 100);
+        const columns = lanes.map((lane) => {
+            const laneTasks = group.tasks.filter((task) => statusForTask(task) === lane.status);
+            return `<section class="task-swimlane-column task-column-${lane.className}" data-task-drop-status="${lane.status}" aria-label="Drop tasks in ${lane.label}">
+                <header class="task-lane-header"><span class="task-lane-indicator" aria-hidden="true"></span><h4>${lane.label}</h4><span class="task-lane-count">${laneTasks.length}</span></header>
+                <div class="task-lane-cards">${laneTasks.map((task) => renderTaskCard(task, false, `assignee-${key}`)).join('') || '<p class="task-lane-empty">Drop a task here</p>'}</div>
+            </section>`;
         }).join('');
-        return `<section class="task-lane task-lane-${lane.className}" aria-label="${lane.label}">
-            <header class="task-lane-header"><span class="task-lane-indicator" aria-hidden="true"></span><h3>${lane.label}</h3><span class="task-lane-count">${tasks.length}</span></header>
-            <div class="task-lane-cards">${cards || `<p class="task-lane-empty">${eventTasks.length ? 'No tasks in this lane.' : 'Add a task to get started.'}</p>`}</div>
-        </section>`;
-        }).join('');
-        const completedCount = groupVisibleTasks.filter((task) => statusForTask(task) === 'Complete').length;
-        const groupProgress = groupVisibleTasks.length ? Math.round(completedCount / groupVisibleTasks.length * 100) : 0;
-        return `<details class="task-event-group" data-group-key="${escapeHtml(key)}"${collapsedGroups.has(key) ? '' : ' open'}>
-            <summary class="task-event-group-title">
-                <span><strong>${escapeHtml(group.name)}</strong><small>${escapeHtml(group.context)} · ${group.tasks.length} ${group.tasks.length === 1 ? 'task' : 'tasks'}</small></span>
-                <span class="task-team-progress"><progress max="100" value="${groupProgress}" aria-label="${groupProgress}% complete"></progress><small>${groupProgress}%</small></span>
-            </summary>
-            <div class="task-board">${groupLanes}</div>
+        const avatarMarkup = member
+            ? `<span class="task-assignee-avatar" title="${escapeHtml(member.name)}">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>`
+            : '';
+        return `<details class="task-assignee-lane" data-assignee-key="${escapeHtml(key)}"${collapsedLaneKeys.has(key) ? '' : ' open'}>
+            <summary class="task-assignee-lane-summary"><span class="task-assignee-lane-identity"><span class="task-card-assignees">${avatarMarkup}</span><span><strong>${escapeHtml(member?.name || 'Assigned member')}</strong><small>${group.tasks.length} ${group.tasks.length === 1 ? 'task' : 'tasks'}</small></span></span><span class="task-assignee-lane-progress">${percentage}% done</span></summary>
+            <div class="task-swimlane-columns">${columns}</div>
         </details>`;
     }).join('');
-    container.innerHTML = `<section class="task-board-overview" aria-label="Task progress">
-        <div><span>${visibleTasks.length} ${visibleTasks.length === 1 ? 'task' : 'tasks'}${visibleTasks.length !== eventTasks.length ? ` · ${eventTasks.length} total` : ''}</span><strong>${totalProgress}% complete</strong></div>
-        <progress max="100" value="${totalProgress}" aria-label="Overall progress ${totalProgress}%"></progress>
-    </section>
-    ${visibleTasks.length ? laneMarkup : `<div class="empty-state task-filter-empty">${eventTasks.length ? 'No tasks match the selected filters.' : archivedTasksView ? 'No archived tasks yet.' : 'No tasks in this workspace yet. Add a task above.'}</div>`}`;
+    const waitingTasks = visibleTasks.filter((task) =>
+        !(task.assignees || []).some((id) => members.some((member) => member.custom_id === id))
+    );
+    const emptyMessage = eventTasks.length
+        ? 'No tasks match the selected filters.'
+        : archivedTasksView ? 'No archived tasks yet.' : 'No tasks in this committee yet.';
+    container.innerHTML = `<div class="task-board-workspace">
+        <section class="task-assignee-swimlanes" aria-label="Tasks by assignee">
+            ${assigneeLanes || `<div class="task-swimlane-empty">${waitingTasks.length ? 'Assign a member to a task to start an assignee swimlane.' : emptyMessage}</div>`}
+        </section>
+        <details class="task-waiting-list"${waitingListWasOpen ? ' open' : ''}>
+            <summary><span><strong>Waiting List</strong><small>Tasks without an assignee</small></span><span class="task-waiting-count">${waitingTasks.length}</span></summary>
+            <div class="task-waiting-list-items">${waitingTasks.map((task) => renderTaskCard(task, true)).join('') || `<p class="task-lane-empty">${visibleTasks.length ? 'No unassigned tasks.' : emptyMessage}</p>`}</div>
+        </details>
+    </div>`;
     document.getElementById('task-list-body').innerHTML = visibleTasks.length ? visibleTasks.map((task) => {
         const assignedNames = members.filter((member) => (task.assignees || []).includes(member.custom_id))
             .map((member) => member.name).join(', ');
@@ -829,6 +954,324 @@ function renderEventTasks() {
                 <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete</button></td></tr>`;
     }).join('') : '<tr><td class="empty-cell" colspan="8">No tasks match the selected filters.</td></tr>';
     renderTaskCalendar(visibleTasks);
+}
+
+function renderTaskStatusSelect(task, className = '') {
+    const selected = getTaskWorkflowStatus(task);
+    return `<select class="task-inline-select task-inline-status status-${selected} ${className}" data-task-inline-status="${Number(task.id)}" aria-label="Status for ${escapeHtml(task.title)}">
+        ${TASK_WORKFLOW_STATUSES.map((status) => `<option value="${status.value}"${selected === status.value ? ' selected' : ''}>${status.label}</option>`).join('')}
+    </select>`;
+}
+
+function renderTaskPrioritySelect(task) {
+    const selected = getTaskWorkflowPriority(task);
+    return `<select class="task-inline-select task-inline-priority priority-${selected}" data-task-inline-priority="${Number(task.id)}" aria-label="Priority for ${escapeHtml(task.title)}">
+        ${TASK_WORKFLOW_PRIORITIES.map((priority) => `<option value="${priority.value}"${selected === priority.value ? ' selected' : ''}>${priority.label}</option>`).join('')}
+    </select>`;
+}
+
+function renderTaskPersonStack(task, limit = 3) {
+    const assigned = members.filter((member) => (task.assignees || []).includes(member.custom_id));
+    if (!assigned.length) return '<span class="task-unassigned">Unassigned</span>';
+    return `<span class="task-person-stack" aria-label="${escapeHtml(assigned.map((member) => member.name).join(', '))}">
+        ${assigned.slice(0, limit).map((member) => {
+            const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+            return `<span class="task-person-avatar" title="${escapeHtml(member.name)}">${escapeHtml(initials)}</span>`;
+        }).join('')}${assigned.length > limit ? `<span class="task-person-more">+${assigned.length - limit}</span>` : ''}
+    </span>`;
+}
+
+function renderTaskWorkspaceCard(task) {
+    const status = getTaskWorkflowStatus(task);
+    const priority = getTaskWorkflowPriority(task);
+    const isOverdue = task.deadline && task.deadline < getGuildDateString() && status !== 'done';
+    const subtasks = task.subtasks || [];
+    const completedSubtasks = subtasks.filter((item) => item.completed === true || Number(item.completed) === 1).length;
+    return `<article class="task-workspace-card" draggable="true" data-task-card="${Number(task.id)}" data-task-card-id="${Number(task.id)}">
+        <div class="task-workspace-card-topline">
+            <span class="task-category-tag">${escapeHtml(task.committee || 'General')}</span>
+            <span class="task-workspace-card-priority priority-${priority}">${TASK_WORKFLOW_PRIORITIES.find((item) => item.value === priority)?.label || 'Medium'}</span>
+        </div>
+        <button class="task-workspace-card-title" type="button" data-open-task="${Number(task.id)}">${escapeHtml(task.title)}</button>
+        <div class="task-workspace-card-meta">
+            <span class="task-workspace-card-due${isOverdue ? ' overdue' : ''}">${task.deadline ? `${isOverdue ? 'Overdue · ' : 'Due '}${escapeHtml(formatGuildDate(task.deadline))}` : 'No due date'}</span>
+            <span class="task-workspace-card-comments">${subtasks.length ? `${completedSubtasks}/${subtasks.length} subtasks · ` : ''}${(task.comments || []).length} updates</span>
+        </div>
+        <div class="task-workspace-card-footer">${renderTaskPersonStack(task)}${renderTaskStatusSelect(task, 'task-card-status')}</div>
+    </article>`;
+}
+
+function renderTaskEventTasks() {
+    const container = document.getElementById('event-task-list');
+    const statusFilter = document.getElementById('task-filter-status').value;
+    const priorityFilter = document.getElementById('task-filter-priority').value;
+    const assigneeFilter = document.getElementById('task-filter-assignee').value;
+    const search = document.getElementById('task-search').value.trim().toLocaleLowerCase();
+    const myId = authenticatedStaff?.custom_id;
+    const today = getGuildDateString();
+    const visibleTasks = eventTasks.filter((task) => {
+        const status = getTaskWorkflowStatus(task);
+        const priority = getTaskWorkflowPriority(task);
+        const assignees = task.assignees || [];
+        const assignedNames = members.filter((member) => assignees.includes(member.custom_id))
+            .map((member) => `${member.name} ${member.custom_id}`).join(' ');
+        const searchable = `${task.title} ${task.description || ''} ${task.workspace_name || ''} ${task.event_name || ''} ${task.committee || ''} ${assignedNames}`.toLocaleLowerCase();
+        const overdue = Boolean(task.deadline && task.deadline < today && status !== 'done');
+        return (!statusFilter || status === statusFilter)
+            && (!priorityFilter || priority === priorityFilter)
+            && (!assigneeFilter || assignees.includes(assigneeFilter))
+            && (!taskFilterMine || Boolean(myId && assignees.includes(myId)))
+            && (!taskFilterOverdue || overdue)
+            && (!search || searchable.includes(search));
+    });
+    const doneCount = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === 'done').length;
+    const workingCount = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === 'in_progress').length;
+    const reviewCount = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === 'review').length;
+    const overdueCount = visibleTasks.filter((task) => {
+        const status = getTaskWorkflowStatus(task);
+        return task.deadline && task.deadline < today && status !== 'done';
+    }).length;
+    const percent = (count) => visibleTasks.length ? Math.round(count / visibleTasks.length * 100) : 0;
+    document.getElementById('task-kpi-total').textContent = String(visibleTasks.length);
+    document.getElementById('task-kpi-working').textContent = String(workingCount);
+    document.getElementById('task-kpi-done').textContent = String(doneCount);
+    document.getElementById('task-kpi-overdue').textContent = String(overdueCount);
+    document.getElementById('task-summary-pill').textContent =
+        `${percent(doneCount)}% · ${doneCount} of ${visibleTasks.length} done`;
+    const progress = document.getElementById('task-sprint-progress');
+    for (const [status, count] of [['done', doneCount], ['in_progress', workingCount], ['review', reviewCount]]) {
+        const segment = progress.querySelector(`[data-sprint-status="${status}"]`);
+        segment.style.width = `${percent(count)}%`;
+        segment.setAttribute('aria-label', `${count} ${taskStatusLabel(status)} tasks`);
+    }
+    progress.setAttribute('aria-label', `${doneCount} done, ${workingCount} working on it, ${reviewCount} in review`);
+    const selectedWorkspace = projectWorkspaces.find((workspace) =>
+        String(workspace.id) === document.getElementById('task-workspace-filter').value
+    );
+    const selectedEvent = events.find((item) => String(item.id) === document.getElementById('task-event-select').value);
+    document.getElementById('task-breadcrumb').textContent =
+        selectedEvent
+            ? `${selectedEvent.workspace_name || selectedWorkspace?.name || 'Committee'} / ${selectedEvent.name}`
+            : selectedWorkspace?.name || 'Sprint Board';
+    const activeStaffIds = new Set(visibleTasks.flatMap((task) => task.assignees || []));
+    if (myId) activeStaffIds.add(myId);
+    const activePeople = members.filter((member) =>
+        member.role !== 'Member' && activeStaffIds.has(member.custom_id)
+    ).slice(0, 6);
+    document.getElementById('workspace-active-members').innerHTML = activePeople.map((member) => {
+        const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+        return `<span class="workspace-active-avatar" title="${escapeHtml(member.name)}">${escapeHtml(initials)}</span>`;
+    }).join('') || '<span class="workspace-active-empty">Team members</span>';
+    document.getElementById('task-filter-my').setAttribute('aria-pressed', String(taskFilterMine));
+    document.getElementById('task-filter-overdue-toggle').setAttribute('aria-pressed', String(taskFilterOverdue));
+
+    const currentFilters = [
+        ['task-search', 'Search', (value) => value],
+        ['task-filter-status', 'Status', taskStatusLabel],
+        ['task-filter-priority', 'Priority', (value) => TASK_WORKFLOW_PRIORITIES.find((item) => item.value === value)?.label || value],
+        ['task-filter-assignee', 'Assignee', (value) => members.find((member) => member.custom_id === value)?.name || value]
+    ].map(([id, label, format]) => {
+        const value = document.getElementById(id).value.trim();
+        return value ? { id, label, value: format(value) } : null;
+    }).filter(Boolean);
+    if (taskFilterMine) currentFilters.push({ id: 'mine', label: 'My Tasks', value: 'On' });
+    if (taskFilterOverdue) currentFilters.push({ id: 'overdue', label: 'Overdue', value: 'On' });
+    document.getElementById('task-active-filter-count').textContent = String(currentFilters.length);
+    document.getElementById('task-active-filter-count').classList.toggle('hidden', currentFilters.length === 0);
+    document.getElementById('task-active-filters').innerHTML = currentFilters.map(({ id, label, value }) =>
+        `<button class="task-active-filter" type="button" data-task-clear-filter="${id}" aria-label="Clear ${escapeHtml(label)} filter">${escapeHtml(label)}: ${escapeHtml(value)} <span aria-hidden="true">×</span></button>`
+    ).join('');
+    document.getElementById('task-active-filters').classList.toggle('hidden', currentFilters.length === 0);
+
+    const noMatches = eventTasks.length
+        ? 'No items match these filters.'
+        : archivedTasksView ? 'No archived items yet.' : 'No tasks yet. Create an item to start your sprint.';
+    const renderQuickAdd = (status) => `<form class="task-quick-add-form" data-task-quick-add-form="${status}">
+        <span aria-hidden="true">＋</span><input class="field" name="title" maxlength="160" required placeholder="Add item to ${taskStatusLabel(status)} (press Enter)…" aria-label="Add item to ${taskStatusLabel(status)}">
+    </form>`;
+    if (taskView === 'table') {
+        const groups = TASK_WORKFLOW_STATUSES.map((status) => {
+            const tasks = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === status.value);
+            return `<details class="task-status-group group-${status.value}" open>
+                <summary><span class="task-group-marker"></span><strong>${status.label}</strong><span class="task-group-count">${tasks.length}</span></summary>
+                <div class="task-table-scroll"><table class="task-main-table">
+                    <thead><tr><th>Item</th><th>Person</th><th>Status</th><th>Priority</th><th>Due Date</th><th>Points</th></tr></thead>
+                    <tbody>${tasks.map((task) => {
+                        const taskStatus = getTaskWorkflowStatus(task);
+                        const isOverdue = task.deadline && task.deadline < today && taskStatus !== 'done';
+                        const subtasks = task.subtasks || [];
+                        const completed = subtasks.filter((item) => item.completed === true || Number(item.completed) === 1).length;
+                        return `<tr data-task-row="${Number(task.id)}">
+                                            <td><div class="task-item-cell"><button type="button" class="task-table-title" data-open-task="${Number(task.id)}">${escapeHtml(task.title)}</button>
+                                                <span class="task-item-details"><span class="task-category-tag">${escapeHtml(task.workspace_name || task.committee || 'General')}</span>
+                                                ${task.event_name ? `<span class="task-item-count">${escapeHtml(task.event_name)}</span>` : ''}
+                                ${subtasks.length ? `<span class="task-item-count">${completed}/${subtasks.length} subtasks</span>` : ''}
+                                ${(task.comments || []).length ? `<span class="task-item-count">▤ ${(task.comments || []).length}</span>` : ''}</span></div></td>
+                            <td>${renderTaskPersonStack(task)}</td>
+                            <td>${renderTaskStatusSelect(task)}</td><td>${renderTaskPrioritySelect(task)}</td>
+                            <td class="task-table-due${isOverdue ? ' overdue' : ''}">${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : '—'}</td>
+                            <td class="task-table-points">${Number(task.points_reward || 0)} pts</td>
+                        </tr>`;
+                    }).join('')}
+                    ${tasks.length ? '' : `<tr><td class="task-group-empty" colspan="6">${escapeHtml(noMatches)}</td></tr>`}
+                    <tr class="task-quick-add-row"><td colspan="6">${renderQuickAdd(status.value)}</td></tr>
+                    </tbody>
+                </table></div>
+            </details>`;
+        }).join('');
+        container.innerHTML = `${visibleTasks.length ? '' : `<div class="task-empty-workspace">${escapeHtml(noMatches)}</div>`}<div class="task-main-table-groups">${groups}</div>`;
+    } else if (taskView === 'board') {
+        const columns = TASK_WORKFLOW_STATUSES.map((status) => {
+            const tasks = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === status.value);
+            return `<section class="task-kanban-column group-${status.value}" data-task-drop-status="${status.value}">
+                <header class="task-kanban-column-header"><span class="task-group-marker"></span><strong>${status.label}</strong><span class="task-group-count">${tasks.length}</span>
+                    <button class="task-column-add" type="button" data-task-add-status="${status.value}" aria-label="Add item to ${status.label}">＋</button></header>
+                <div class="task-kanban-cards">${tasks.map(renderTaskWorkspaceCard).join('') || `<p class="task-column-empty">${escapeHtml(noMatches)}</p>`}</div>
+                ${renderQuickAdd(status.value)}
+            </section>`;
+        }).join('');
+        container.innerHTML = `<div class="task-kanban-board">${columns}</div>`;
+    } else if (taskView === 'person') {
+        const people = new Map(members.filter((member) => member.role !== 'Member' && member.custom_id)
+            .map((member) => [member.custom_id, { member, tasks: [] }]));
+        const unassigned = [];
+        for (const task of visibleTasks) {
+            const assigneeIds = [...new Set(task.assignees || [])].filter((id) => members.some((member) => member.custom_id === id));
+            if (!assigneeIds.length) {
+                unassigned.push(task);
+                continue;
+            }
+            for (const id of assigneeIds) {
+                if (!people.has(id)) {
+                    const member = members.find((item) => item.custom_id === id);
+                    if (member) people.set(id, { member, tasks: [] });
+                }
+                people.get(id)?.tasks.push(task);
+            }
+        }
+        const personLanes = [...people.values()].sort((left, right) => left.member.name.localeCompare(right.member.name))
+            .map(({ member, tasks }) => `<section class="task-person-lane">
+                <header><span class="workspace-active-avatar">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>
+                    <span><strong>${escapeHtml(member.name)}</strong><small>${tasks.length} ${tasks.length === 1 ? 'item' : 'items'}</small></span></header>
+                <div class="task-person-lane-items">${tasks.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">No assigned items</p>'}</div>
+            </section>`).join('');
+        container.innerHTML = `<div class="task-by-person-board">${personLanes}
+            <section class="task-person-lane task-unassigned-lane"><header><span class="task-unassigned-avatar">＋</span><span><strong>Unassigned Items</strong><small>${unassigned.length} ${unassigned.length === 1 ? 'item' : 'items'}</small></span></header>
+                <div class="task-person-lane-items">${unassigned.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">Everything has an owner</p>'}</div></section>
+        </div>`;
+    } else {
+        container.innerHTML = '';
+    }
+    renderTaskCalendar(visibleTasks);
+    if (document.getElementById('task-inspector-drawer').open && taskInspectorTaskId !== null) renderTaskInspector();
+}
+
+function renderEventTasks() {
+    renderTaskEventTasks();
+}
+
+function openTaskInspector(taskId) {
+    const task = eventTasks.find((item) => Number(item.id) === Number(taskId));
+    if (!task) return;
+    taskInspectorTaskId = Number(task.id);
+    renderTaskInspector();
+    const drawer = document.getElementById('task-inspector-drawer');
+    if (!drawer.open) drawer.showModal();
+    document.getElementById('task-inspector-title-input').focus({ preventScroll: true });
+}
+
+function populateTaskEventSelect(select, workspaceId, selectedEventId, canUseNoEvent) {
+    const committeeEvents = events.filter((item) => String(item.workspace_id) === String(workspaceId));
+    select.innerHTML = `<option value=""${canUseNoEvent ? '' : ' disabled'}>Committee-level task</option>` + committeeEvents.map((item) =>
+        `<option value="${Number(item.id)}"${String(selectedEventId) === String(item.id) ? ' selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.event_date)}</option>`
+    ).join('');
+    if (committeeEvents.some((item) => String(item.id) === String(selectedEventId))) {
+        select.value = String(selectedEventId);
+    } else {
+        select.value = '';
+    }
+}
+
+function renderTaskInspector() {
+    const container = document.getElementById('task-inspector-content');
+    const task = eventTasks.find((item) => Number(item.id) === Number(taskInspectorTaskId));
+    if (!task) {
+        container.innerHTML = '<div class="task-inspector-empty">This item is no longer available.</div>';
+        return;
+    }
+    const status = getTaskWorkflowStatus(task);
+    const priority = getTaskWorkflowPriority(task);
+    const canEditCommittee = ['executive', 'admin'].includes(currentView);
+    const taskWorkspace = projectWorkspaces.find((item) => String(item.id) === String(task.workspace_id));
+    const canUseNoEvent = canEditCommittee || !task.event_id || taskWorkspace?.name.toLowerCase() === 'general';
+    const subtasks = task.subtasks || [];
+    const completedSubtasks = subtasks.filter((item) => item.completed === true || Number(item.completed) === 1).length;
+    const comments = task.comments || [];
+    const attachments = task.attachments || [];
+    const assignees = task.assignees || [];
+    const attachmentRows = attachments.map((attachment) => {
+        const url = `/api/tasks/${Number(task.id)}/attachments/${Number(attachment.id)}`;
+        return attachment.mime_type?.startsWith('image/')
+            ? `<a class="task-inspector-attachment" href="${url}" target="_blank" rel="noopener noreferrer"><img src="${url}" alt="${escapeHtml(attachment.filename)}" loading="lazy"><span>${escapeHtml(attachment.filename)}</span></a>`
+            : `<a class="task-inspector-attachment" href="${url}" target="_blank" rel="noopener noreferrer">↗ ${escapeHtml(attachment.filename)}</a>`;
+    }).join('');
+    container.innerHTML = `<div class="task-inspector-shell">
+        <header class="task-inspector-header">
+            <div><p class="eyebrow">${escapeHtml(task.committee || 'General')} · ${escapeHtml(task.event_name || 'General task')}</p>
+                <h2>Item details</h2><p class="muted">Update fields, share progress, and coordinate the team.</p></div>
+            <button class="task-inspector-close" type="button" data-inspector-close aria-label="Close task details">×</button>
+        </header>
+        <form id="task-inspector-edit-form" class="task-inspector-edit-form">
+            <label class="task-inspector-title-label">ITEM TITLE<input id="task-inspector-title-input" class="field" name="title" maxlength="160" required value="${escapeHtml(task.title)}"></label>
+            <div class="task-inspector-field-grid">
+                <label>STATUS<select class="field task-inspector-status status-${status}" name="workflow_status">${TASK_WORKFLOW_STATUSES.map((item) => `<option value="${item.value}"${status === item.value ? ' selected' : ''}>${item.label}</option>`).join('')}</select></label>
+                <label>PRIORITY<select class="field task-inspector-priority priority-${priority}" name="workflow_priority">${TASK_WORKFLOW_PRIORITIES.map((item) => `<option value="${item.value}"${priority === item.value ? ' selected' : ''}>${item.label}</option>`).join('')}</select></label>
+                <label>DUE DATE<input class="field" name="deadline" type="date" value="${escapeHtml(task.deadline || '')}"></label>
+                <label>COMMITTEE<select class="field" name="workspace_id" required${canEditCommittee ? '' : ' disabled'}><option value="">Select a committee</option>${projectWorkspaces.map((workspace) =>
+                    `<option value="${Number(workspace.id)}"${String(task.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
+                ).join('')}</select></label>
+                <label>GUILD POINTS<input class="field" name="points_reward" type="number" min="1" max="10000" step="1" required value="${Number(task.points_reward || 1)}"></label>
+                <label>EVENT<select class="field" name="event_id" required></select></label>
+            </div>
+            <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
+            <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
+            <fieldset class="task-assignee-picker"><legend>PEOPLE</legend><div class="task-assignee-chips">${members.filter((member) => member.custom_id).map((member) => {
+                const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+                return `<label class="task-assignee-chip${assignees.includes(member.custom_id) ? ' selected' : ''}"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${assignees.includes(member.custom_id) ? ' checked' : ''}><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)}</span></label>`;
+            }).join('') || '<span class="muted">No members available</span>'}</div></fieldset>
+        </form>
+        <section class="task-inspector-section task-inspector-subitems">
+            <header><div><h3>Subitems / checklist</h3><span>${completedSubtasks}/${subtasks.length} complete</span></div></header>
+            <div class="task-inspector-checklist">${subtasks.map((item) => {
+                const done = item.completed === true || Number(item.completed) === 1;
+                return `<div class="task-inspector-check-item${done ? ' completed' : ''}"><label><input type="checkbox" data-inspector-subtask-toggle="${Number(item.id)}" data-task-id="${Number(task.id)}"${done ? ' checked' : ''}><span>${escapeHtml(item.title)}</span></label><button class="button button-quiet" type="button" data-delete-subtask="${Number(item.id)}" data-task-id="${Number(task.id)}" aria-label="Delete ${escapeHtml(item.title)}">×</button></div>`;
+            }).join('') || '<p class="muted">No checklist items yet.</p>'}</div>
+            <form class="task-inspector-add-form" data-inspector-add-subtask="${Number(task.id)}"><input class="field" name="title" maxlength="160" required placeholder="Add a checklist item"><button class="button button-secondary" type="submit">Add</button></form>
+        </section>
+        <section class="task-inspector-section task-inspector-updates">
+            <header><div><h3>Updates &amp; activity</h3><span>${comments.length} ${comments.length === 1 ? 'update' : 'updates'}</span></div></header>
+            <div class="task-inspector-comment-list">${comments.map((comment) => {
+                const date = parseServerTimestamp(comment.created_at);
+                const dateText = date && !Number.isNaN(date.valueOf()) ? date.toLocaleString() : '';
+                return `<article class="task-inspector-comment"><span class="task-comment-avatar">${escapeHtml(String(comment.author_name || '?').trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span><div><header><strong>${escapeHtml(comment.author_name || 'Team member')}</strong><time>${escapeHtml(dateText)}</time></header><p>${escapeHtml(comment.body)}</p></div></article>`;
+            }).join('') || '<p class="muted">No updates yet. Start the conversation.</p>'}</div>
+            <form class="task-inspector-comment-form" data-inspector-comment="${Number(task.id)}"><textarea class="field" name="body" maxlength="2000" required placeholder="Write an update…"></textarea><button class="button button-secondary" type="submit">Post update</button></form>
+        </section>
+        <section class="task-inspector-section task-inspector-files">
+            <header><div><h3>Files &amp; links</h3><span>${attachments.length + (task.link_url ? 1 : 0)} attached</span></div></header>
+            ${task.link_url ? `<a class="task-inspector-attachment" href="${escapeHtml(task.link_url)}" target="_blank" rel="noopener noreferrer">↗ Open reference link</a>` : ''}
+            ${attachmentRows || (!task.link_url ? '<p class="muted">No files attached.</p>' : '')}
+            <form class="task-inspector-upload-form" data-inspector-upload="${Number(task.id)}"><input class="field" type="file" name="files" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/gif,.gif,image/webp,.webp" multiple required><small>PDF or image · up to 5 MB each</small><button class="button button-quiet" type="submit">Upload files</button></form>
+        </section>
+        <footer class="task-inspector-footer">
+            <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete item</button>
+            <button class="button button-quiet" type="button" data-toggle-task-archive="${Number(task.id)}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore' : 'Archive'}</button>
+            <button class="button button-quiet" type="button" data-inspector-close>Cancel</button>
+            <button class="button button-primary" type="submit" form="task-inspector-edit-form">Save changes</button>
+        </footer>
+    </div>`;
+    const eventSelect = container.querySelector('#task-inspector-edit-form [name="event_id"]');
+    populateTaskEventSelect(eventSelect, task.workspace_id, task.event_id, canUseNoEvent);
 }
 
 function renderTaskCalendar(tasks = eventTasks) {
@@ -870,25 +1313,23 @@ function setTaskView(view) {
     taskView = view;
     const showProjects = view === 'projects';
     const showCalendar = view === 'calendar';
-    const showList = view === 'list';
     document.getElementById('task-calendar-view').classList.toggle('hidden', !showCalendar);
-    document.getElementById('task-kanban-view').classList.toggle('hidden', showCalendar || showProjects || showList);
-    document.getElementById('task-list-view').classList.toggle('hidden', !showList);
+    document.getElementById('task-kanban-view').classList.toggle('hidden', showCalendar || showProjects);
     document.getElementById('project-mode-content').classList.toggle('hidden', !showProjects);
-    if (view === 'board') document.getElementById('task-kanban-view').open = true;
-    if (showCalendar) document.getElementById('task-calendar-view').open = true;
-    if (showList) document.getElementById('task-list-view').open = true;
-    if (showProjects) document.getElementById('project-mode-content').open = true;
-    document.querySelector('.task-workspace-toolbar').classList.toggle('hidden', showProjects);
-    document.querySelector('.task-quick-filters').classList.toggle('hidden', showProjects);
-    document.getElementById('task-filter-toggle').classList.toggle('hidden', showProjects);
-    document.getElementById('task-filter-drawer').classList.toggle('hidden', showProjects);
-    document.getElementById('task-active-filters').classList.toggle('hidden', showProjects || !document.getElementById('task-active-filters').childElementCount);
+    document.getElementById('task-workspace-filter').classList.toggle('hidden', showProjects);
+    document.getElementById('task-event-select').classList.toggle('hidden', showProjects);
+    document.querySelectorAll('.task-project-context').forEach((select) => select.classList.toggle('hidden', !showProjects));
+    document.getElementById('task-toggle-archived').classList.toggle('hidden', showProjects || showCalendar);
+    document.querySelector('.task-toolbar').dataset.view = view;
     document.querySelectorAll('[data-task-view]').forEach((button) => {
         const selected = button.dataset.taskView === view;
         button.classList.toggle('active', selected);
-        button.setAttribute('aria-pressed', String(selected));
+        button.setAttribute('aria-selected', String(selected));
     });
+    document.getElementById('task-open-timeline').classList.toggle('active', showCalendar);
+    document.getElementById('task-open-projects').classList.toggle('active', showProjects);
+    renderEventTasks();
+    if (showCalendar) renderTaskCalendar();
     if (showProjects) {
         void loadProjectWorkspaces(document.getElementById('project-workspace-select').value)
             .catch((error) => showToast(error.message, true));
@@ -1025,11 +1466,11 @@ async function loadProfileTasks(notifyNewAssignments = false) {
         `<article class="profile-task">
             <div class="profile-task-copy">
                 <strong>${escapeHtml(task.title)}</strong>
-                <small>${escapeHtml(task.workspace_name ? `${task.workspace_name} · ` : '')}${escapeHtml(task.event_name || 'General task')} · ${escapeHtml(task.committee)} · ${escapeHtml(task.priority)} priority</small>
+                <small>${escapeHtml(task.workspace_name ? `${task.workspace_name} · ` : '')}${escapeHtml(task.event_name || 'General task')} · ${escapeHtml(task.committee)} · ${escapeHtml(TASK_WORKFLOW_PRIORITIES.find((item) => item.value === getTaskWorkflowPriority(task))?.label || 'Medium')} priority</small>
                 ${task.description ? `<small class="profile-task-description">${escapeHtml(task.description)}</small>` : ''}
                 ${task.deadline ? `<small>Due ${escapeHtml(formatGuildDate(task.deadline))}</small>` : ''}
             </div>
-            <span class="role-pill">${escapeHtml(task.status)}</span>
+            <span class="role-pill">${escapeHtml(taskStatusLabel(getTaskWorkflowStatus(task)))}</span>
             <button class="button button-secondary profile-task-submit" type="button" data-task-submission="${Number(task.id)}" data-submitted="${task.submitted ? 'true' : 'false'}">
                 ${task.submitted ? `Undo submission (−${Number(task.points_awarded ?? task.points_reward ?? 0)} points)` : `Submit quest (+${Number(task.points_reward || 0)} points)`}
             </button>
@@ -1432,9 +1873,12 @@ function renderMembers() {
     const officers = matches.filter((member) => member.role !== 'Member');
     document.getElementById('member-filter-count').textContent = `Showing ${matches.length} of ${members.length} accounts`;
     const uidCell = (member) => currentView === 'admin'
-        ? `<td><span class="uid-text" title="${escapeHtml(member.nfc_uid)}">${escapeHtml(member.nfc_uid)}</span></td>`
+        ? `<td>${member.has_nfc_card !== false && member.nfc_uid ? `<span class="uid-text" title="${escapeHtml(member.nfc_uid)}">${escapeHtml(member.nfc_uid)}</span>` : '<span class="role-pill">Not linked</span>'}</td>`
         : '';
-    const memberColumnCount = currentView === 'admin' ? 5 : 4;
+    const editButton = (member) => member.role === 'Admin'
+        ? '<td>—</td>'
+        : `<td><button class="button button-secondary member-edit-button" type="button" data-edit-member="${escapeHtml(member.custom_id)}">Edit</button></td>`;
+    const memberColumnCount = currentView === 'admin' ? 6 : 5;
     document.getElementById('members-table-body').innerHTML = regularMembers.length ? regularMembers.map((member) => `
         <tr>
             <td><span class="guild-id">${escapeHtml(member.custom_id || '—')}</span></td>
@@ -1442,6 +1886,7 @@ function renderMembers() {
             <td><span class="role-pill">${escapeHtml(member.tier || 'Regular')}</span></td>
             ${uidCell(member)}
             <td class="align-right points-cell">${Number(member.points || 0).toLocaleString()}</td>
+            ${editButton(member)}
         </tr>`).join('') : `<tr><td colspan="${memberColumnCount}" class="empty-cell">${members.some((member) => member.role === 'Member') ? 'No matching members.' : 'No members registered yet.'}</td></tr>`;
     document.getElementById('officers-table-body').innerHTML = officers.length ? officers.map((member) => `
         <tr>
@@ -1450,6 +1895,7 @@ function renderMembers() {
             <td><span class="role-pill">${escapeHtml(member.role)}</span></td>
             ${uidCell(member)}
             <td class="align-right points-cell">${Number(member.points || 0).toLocaleString()}</td>
+            ${editButton(member)}
         </tr>`).join('') : `<tr><td colspan="${memberColumnCount}" class="empty-cell">${members.some((member) => member.role !== 'Member') ? 'No matching officers.' : 'No officers registered yet.'}</td></tr>`;
 }
 
@@ -1467,7 +1913,7 @@ function renderEvents() {
         (eventScope === 'all' ||
             (eventScope === 'active' && !event.closed_at && event.event_date >= getGuildDateString()) ||
             (eventScope === 'archived' && (Boolean(event.closed_at) || event.event_date < getGuildDateString()))) &&
-        `${event.name} ${event.event_date}`.toLowerCase().includes(search)
+        `${event.name} ${event.workspace_name || ''} ${event.event_date}`.toLowerCase().includes(search)
     ).sort((left, right) => {
         if (sort === 'name') return left.name.localeCompare(right.name);
         const byDate = String(left.event_date).localeCompare(String(right.event_date)) || Number(left.id) - Number(right.id);
@@ -1475,16 +1921,23 @@ function renderEvents() {
     });
     document.getElementById('event-filter-count').textContent = `Showing ${filteredEvents.length} of ${events.length} events`;
     if (!events.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No events created yet.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No events created yet.</td></tr>';
         return;
     }
     if (!filteredEvents.length) {
-        tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">No events match these filters.</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No events match these filters.</td></tr>';
         return;
     }
     tbody.innerHTML = filteredEvents.map((event) => `
         <tr>
             <td><strong>${escapeHtml(event.name)}</strong></td>
+            <td>${['executive', 'admin'].includes(currentView)
+                ? `<select class="field event-committee-select" data-event-committee="${Number(event.id)}" aria-label="Committee for ${escapeHtml(event.name)}">
+                    <option value="">Unassigned committee</option>${projectWorkspaces.map((workspace) =>
+                        `<option value="${Number(workspace.id)}"${String(event.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
+                    ).join('')}
+                </select>`
+                : escapeHtml(event.workspace_name || 'Unassigned committee')}</td>
             <td>${escapeHtml(event.event_date)}</td>
             <td><span class="event-points">+${Number(event.points)} pts</span></td>
             <td><span class="event-status${event.closed_at ? ' closed' : ''}">${event.closed_at ? 'Closed' : 'Open'}</span></td>
@@ -1758,6 +2211,7 @@ function openTab(tabId) {
     if (staffTab && currentView === 'member') return;
     if (tabId === 'tab-admin' && currentView !== 'admin') return;
     if (tabId === 'tab-profile' && !authenticatedStaff) return;
+    document.body.dataset.activeTab = tabId;
 
     document.querySelectorAll('.tab-content').forEach((tab) => {
         const selected = tab.id === tabId;
@@ -1793,6 +2247,9 @@ function openTab(tabId) {
     if (tabId === 'tab-tasks' && currentView !== 'member') {
         void loadProjectWorkspaceOptions().then(loadEventTasks).catch((error) => showToast(error.message, true));
     }
+    if (tabId === 'tab-events' && currentView !== 'member') {
+        void loadProjectWorkspaceOptions().catch((error) => showToast(error.message, true));
+    }
     if (tabId === 'tab-attendance' && activeEventSelect.value) window.setTimeout(() => nfcInput.focus(), 80);
 }
 
@@ -1809,16 +2266,17 @@ function setView(role) {
     document.querySelectorAll('.admin-only').forEach((element) => element.classList.toggle('hidden', role !== 'admin'));
     document.querySelectorAll('.task-staff-only').forEach((element) => element.classList.toggle('hidden', !isOfficer));
     const canAssignCommittee = ['executive', 'admin'].includes(role);
-    const createCommittee = document.getElementById('task-committee');
-    createCommittee.disabled = !canAssignCommittee;
-    if (!canAssignCommittee) createCommittee.value = 'General';
+    const createWorkspace = document.getElementById('task-workspace-create');
+    createWorkspace.disabled = !canAssignCommittee;
+    if (!canAssignCommittee) {
+        const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+        createWorkspace.value = general ? String(general.id) : '';
+    }
+    renderTaskEventOptions();
     document.querySelectorAll('.signed-in-only').forEach((element) => element.classList.toggle('hidden', !authenticatedStaff));
     document.getElementById('profile-quest-panel').classList.toggle('hidden', !authenticatedStaff);
     document.getElementById('merch-admin-panel').classList.toggle('hidden', role !== 'admin');
     renderPosMemberOptions();
-    document.querySelectorAll('.announcement-publisher').forEach((element) =>
-        element.classList.toggle('hidden', !['officer', 'executive', 'admin'].includes(role))
-    );
     document.querySelectorAll('#member-role option').forEach((option) => {
         option.disabled = isOfficer && !['executive', 'admin'].includes(role) && option.value !== 'Member';
     });
@@ -1865,7 +2323,8 @@ document.getElementById('project-create-quest').addEventListener('click', async 
         await loadProjectWorkspaceOptions();
         document.getElementById('task-workspace-create').value = String(projectBoard.workspace_id);
         openTab('tab-tasks');
-        document.getElementById('task-create-panel').open = true;
+        renderTaskEventOptions();
+        document.getElementById('task-create-dialog').showModal();
         document.getElementById('task-title').focus();
     } catch (error) {
         showToast(error.message, true);
@@ -1902,6 +2361,123 @@ const navigation = document.querySelector('.navigation');
 const mobileNavigation = window.matchMedia('(max-width: 640px)');
 const sidebarToggle = document.getElementById('sidebar-toggle');
 const sidebarScrim = document.getElementById('sidebar-scrim');
+const sidebarCollapseToggle = document.getElementById('sidebar-collapse-toggle');
+const globalSearchDialog = document.getElementById('global-search-dialog');
+let globalSearchResults = [];
+let globalSearchTasks = [];
+
+function renderGlobalSearchResults() {
+    const query = document.getElementById('global-search-input').value.trim().toLocaleLowerCase();
+    const resultsContainer = document.getElementById('global-search-results');
+    if (!query) {
+        globalSearchResults = [];
+        resultsContainer.innerHTML = '<p class="global-search-hint">Start typing to search the guild workspace.</p>';
+        return;
+    }
+    const results = [
+        ...(currentView === 'member' ? [] : globalSearchTasks).map((task) => ({
+            kind: 'task',
+            title: task.title,
+            detail: `${task.committee} · ${task.event_name || 'General task'}`,
+            tab: 'tab-tasks',
+            search: `${task.title} ${task.committee} ${task.description || ''}`,
+            record: task
+        })),
+        ...events.map((item) => ({
+            kind: 'event',
+            title: item.name,
+            detail: `Event · ${item.event_date}`,
+            tab: currentView === 'member' ? 'tab-calendar' : 'tab-events',
+            search: `${item.name} ${item.event_date}`
+        })),
+        ...announcements.map((item) => ({
+            kind: 'announcement',
+            title: item.title,
+            detail: `Announcement · ${item.author_name}`,
+            tab: 'tab-announcements',
+            search: `${item.title} ${item.body || ''} ${item.author_name}`
+        })),
+        ...members.map((item) => ({
+            kind: 'member',
+            title: item.name,
+            detail: `${item.role} · ${item.custom_id || ''}`,
+            tab: currentView === 'member' ? 'tab-dashboard' : 'tab-members',
+            search: `${item.name} ${item.custom_id || ''} ${item.role}`
+        }))
+    ].filter((item) => item.search.toLocaleLowerCase().includes(query)).slice(0, 12);
+    globalSearchResults = results;
+    resultsContainer.innerHTML = results.length
+        ? results.map((item, index) => `<button class="global-search-result" type="button" role="option" data-global-search-result="${index}">
+            <span class="global-search-result-icon" aria-hidden="true">${{ task: '☑', event: '▦', announcement: '▤', member: '♙' }[item.kind]}</span>
+            <span><strong>${escapeHtml(item.title)}</strong><small>${escapeHtml(item.detail)}</small></span><span class="global-search-result-type">${escapeHtml(item.kind)}</span>
+        </button>`).join('')
+        : '<p class="global-search-hint">No matching tasks, events, announcements, or members.</p>';
+}
+
+document.getElementById('global-search-open').addEventListener('click', () => {
+    if (!globalSearchDialog.open) globalSearchDialog.showModal();
+    renderGlobalSearchResults();
+    document.getElementById('global-search-input').focus();
+    if (currentView !== 'member') {
+        void api('/api/tasks?archived=false').then((tasks) => {
+            globalSearchTasks = tasks;
+            if (globalSearchDialog.open) renderGlobalSearchResults();
+        }).catch((error) => showToast(error.message, true));
+    }
+});
+document.getElementById('global-search-close').addEventListener('click', () => globalSearchDialog.close());
+globalSearchDialog.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) globalSearchDialog.close();
+});
+document.getElementById('global-search-input').addEventListener('input', renderGlobalSearchResults);
+document.getElementById('global-search-results').addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-global-search-result]');
+    if (!button) return;
+    const result = globalSearchResults[Number(button.dataset.globalSearchResult)];
+    if (!result) return;
+    globalSearchDialog.close();
+    openTab(result.tab);
+    if (result.kind === 'task' && result.tab === 'tab-tasks') {
+        const task = result.record;
+        await loadProjectWorkspaceOptions();
+        document.getElementById('task-search').value = result.title;
+        if (task?.event_id) document.getElementById('task-event-select').value = String(task.event_id);
+        if (task?.workspace_id) document.getElementById('task-workspace-filter').value = String(task.workspace_id);
+        renderTaskEventOptions();
+        await loadEventTasks();
+        eventTaskList.querySelector(`[data-task-card="${Number(task?.id)}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (result.kind === 'announcement') {
+        document.getElementById('announcement-search').value = result.title;
+        renderAnnouncements();
+    } else if (result.kind === 'member') {
+        const searchId = result.tab === 'tab-members' ? 'search-member' : 'dashboard-member-search';
+        document.getElementById(searchId).value = result.title;
+        if (result.tab === 'tab-members') renderMembers();
+        else renderDashboard();
+    }
+});
+document.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLocaleLowerCase() === 'k') {
+        event.preventDefault();
+        if (!globalSearchDialog.open) globalSearchDialog.showModal();
+        renderGlobalSearchResults();
+        document.getElementById('global-search-input').focus();
+        if (currentView !== 'member') {
+            void api('/api/tasks?archived=false').then((tasks) => {
+                globalSearchTasks = tasks;
+                if (globalSearchDialog.open) renderGlobalSearchResults();
+            }).catch((error) => showToast(error.message, true));
+        }
+    }
+});
+sidebarCollapseToggle.addEventListener('click', () => {
+    const collapsed = !document.body.classList.contains('sidebar-collapsed');
+    document.body.classList.toggle('sidebar-collapsed', collapsed);
+    sidebarCollapseToggle.setAttribute('aria-expanded', String(!collapsed));
+    sidebarCollapseToggle.setAttribute('aria-label', collapsed ? 'Expand sidebar' : 'Collapse sidebar');
+    sidebarCollapseToggle.querySelector('span').textContent = collapsed ? '›' : '‹';
+    sidebarCollapseToggle.querySelectorAll('span')[1].textContent = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+});
 function setSidebarOpen(isOpen) {
     document.body.classList.toggle('sidebar-open', isOpen);
     sidebarToggle.setAttribute('aria-expanded', String(isOpen));
@@ -1965,6 +2541,66 @@ document.querySelectorAll('[data-pos-tab]').forEach((button) => button.addEventL
     void setPosTab(button.dataset.posTab).catch((error) => showToast(error.message, true));
 }));
 
+function updateMemberEditTierVisibility() {
+    const role = document.getElementById('member-edit-role').value;
+    document.getElementById('member-edit-tier-field').classList.toggle('hidden', role !== 'Member');
+}
+
+function openMemberEditor(guildId) {
+    const member = members.find((item) => item.custom_id === guildId);
+    if (!member || member.role === 'Admin') {
+        showToast('This account cannot be edited here.', true);
+        return;
+    }
+    const canChangeRole = ['executive', 'admin'].includes(currentView);
+    document.getElementById('member-edit-guild-id').value = member.custom_id;
+    document.getElementById('member-edit-guild-id-display').value = member.custom_id;
+    document.getElementById('member-edit-name').value = member.name;
+    document.getElementById('member-edit-role').value = member.role;
+    document.getElementById('member-edit-role').disabled = !canChangeRole;
+    document.getElementById('member-edit-role-hint').classList.toggle('hidden', canChangeRole);
+    document.getElementById('member-edit-tier').value =
+        ['VIP', 'Member Plus', 'Regular'].includes(member.tier) ? member.tier : 'Regular';
+    updateMemberEditTierVisibility();
+    document.getElementById('member-edit-dialog').showModal();
+    document.getElementById('member-edit-name').focus();
+}
+
+for (const tableId of ['members-table-body', 'officers-table-body']) {
+    document.getElementById(tableId).addEventListener('click', (event) => {
+        const button = event.target.closest('[data-edit-member]');
+        if (button) openMemberEditor(button.dataset.editMember);
+    });
+}
+
+document.getElementById('member-edit-role').addEventListener('change', updateMemberEditTierVisibility);
+document.getElementById('member-edit-close').addEventListener('click', () => {
+    document.getElementById('member-edit-dialog').close();
+});
+document.getElementById('member-edit-cancel').addEventListener('click', () => {
+    document.getElementById('member-edit-dialog').close();
+});
+document.getElementById('member-edit-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const guildId = document.getElementById('member-edit-guild-id').value;
+    const payload = {
+        name: document.getElementById('member-edit-name').value.trim(),
+        role: document.getElementById('member-edit-role').value,
+        tier: document.getElementById('member-edit-tier').value
+    };
+    try {
+        await api(`/api/members/${encodeURIComponent(guildId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify(payload)
+        });
+        document.getElementById('member-edit-dialog').close();
+        await refreshData();
+        showToast(`${payload.name} updated.`);
+    } catch (error) {
+        showToast(error.message, true);
+    }
+});
+
 document.getElementById('form-add-member').addEventListener('submit', async (event) => {
     event.preventDefault();
     const payload = {
@@ -1997,7 +2633,7 @@ document.getElementById('form-replace-nfc-card').addEventListener('submit', asyn
         });
         event.target.reset();
         await refreshData();
-        showToast('NFC card replaced. The previous card is no longer linked.');
+        showToast('NFC card linked to the account.');
     } catch (error) {
         showToast(error.message, true);
     }
@@ -2048,6 +2684,7 @@ document.getElementById('pos-access-list').addEventListener('submit', async (eve
 document.getElementById('form-create-event').addEventListener('submit', async (event) => {
     event.preventDefault();
     const payload = {
+        workspace_id: Number(document.getElementById('event-workspace').value),
         name: document.getElementById('event-name').value.trim(),
         event_date: document.getElementById('event-date').value,
         points: Number(document.getElementById('event-points').value)
@@ -2055,6 +2692,8 @@ document.getElementById('form-create-event').addEventListener('submit', async (e
     try {
         await api('/api/events', { method: 'POST', body: JSON.stringify(payload) });
         event.target.reset();
+        const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+        document.getElementById('event-workspace').value = general ? String(general.id) : '';
         document.getElementById('event-date').value = getGuildDateString();
         document.getElementById('event-points').value = '10';
         await refreshData();
@@ -2450,6 +3089,34 @@ document.getElementById('events-table-body').addEventListener('click', async (ev
             await api(`/api/events/${closeButton.dataset.closeEvent}/close`, {
                 method: 'POST'
             });
+            document.getElementById('events-table-body').addEventListener('change', async (event) => {
+                const select = event.target.closest('[data-event-committee]');
+                if (!select) return;
+                const workspaceId = Number(select.value);
+                if (!workspaceId) {
+                    await refreshData();
+                    showToast('Choose a committee for this event.', true);
+                    return;
+                }
+                const reason = promptTaskChangeReason('assigning this event to a committee');
+                if (!reason) {
+                    await refreshData();
+                    return;
+                }
+                select.disabled = true;
+                try {
+                    await api(`/api/events/${select.dataset.eventCommittee}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ workspace_id: workspaceId, reason })
+                    });
+                    await refreshData();
+                    await loadProjectWorkspaceOptions();
+                    showToast('Event committee updated.');
+                } catch (error) {
+                    showToast(error.message, true);
+                    await refreshData();
+                }
+            });
             await refreshData();
             showToast('Event closed. Check-ins are no longer available.');
         } catch (error) {
@@ -2492,6 +3159,7 @@ document.getElementById('form-announcement').addEventListener('submit', async (e
         }
         await api('/api/announcements', { method: 'POST', body: JSON.stringify(payload) });
         event.target.reset();
+        document.getElementById('announcement-composer-dialog').close();
         announcements = await loadAnnouncements();
         renderAnnouncements();
         showToast('Announcement published.');
@@ -2500,7 +3168,29 @@ document.getElementById('form-announcement').addEventListener('submit', async (e
     }
 });
 
+document.getElementById('announcement-open-composer').addEventListener('click', () => {
+    const dialog = document.getElementById('announcement-composer-dialog');
+    dialog.showModal();
+    document.getElementById('announcement-title').focus();
+});
+['announcement-close-composer', 'announcement-cancel-composer'].forEach((id) => {
+    document.getElementById(id).addEventListener('click', () => {
+        document.getElementById('announcement-composer-dialog').close();
+    });
+});
+document.getElementById('announcement-composer-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
+});
+
 document.getElementById('announcements-list').addEventListener('click', async (event) => {
+    const announcementToggle = event.target.closest('[data-toggle-announcement]');
+    if (announcementToggle) {
+        const announcementId = Number(announcementToggle.dataset.toggleAnnouncement);
+        if (expandedAnnouncementIds.has(announcementId)) expandedAnnouncementIds.delete(announcementId);
+        else expandedAnnouncementIds.add(announcementId);
+        renderAnnouncements();
+        return;
+    }
     const pickerButton = event.target.closest('[data-reaction-picker]');
     if (pickerButton) {
         const announcementId = Number(pickerButton.dataset.reactionPicker);
@@ -2585,10 +3275,17 @@ document.getElementById('form-create-task').addEventListener('submit', async (ev
     event.preventDefault();
     const eventValue = document.getElementById('task-event-create').value;
     const workspaceValue = document.getElementById('task-workspace-create').value;
+    const canAssignCommittee = ['executive', 'admin'].includes(currentView);
+    const workspace = projectWorkspaces.find((item) => String(item.id) === workspaceValue);
+    if (!canAssignCommittee && !eventValue && workspace?.name.toLowerCase() !== 'general') {
+        showToast('Choose an event before creating a task outside the General committee.', true);
+        return;
+    }
+    const selectedEvent = events.find((item) => String(item.id) === eventValue);
+    const effectiveWorkspaceId = selectedEvent?.workspace_id || workspaceValue;
     const payload = {
         event_id: eventValue ? Number(eventValue) : null,
-        workspace_id: workspaceValue ? Number(workspaceValue) : null,
-        committee: document.getElementById('task-committee').value.trim(),
+        workspace_id: effectiveWorkspaceId ? Number(effectiveWorkspaceId) : null,
         title: document.getElementById('task-title').value.trim(),
         priority: document.getElementById('task-priority').value,
         points_reward: Number(document.getElementById('task-points-reward').value),
@@ -2602,15 +3299,17 @@ document.getElementById('form-create-task').addEventListener('submit', async (ev
     try {
         await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
         archivedTasksView = false;
-        document.getElementById('task-workspace-filter').value = workspaceValue;
+        document.getElementById('task-workspace-filter').value = effectiveWorkspaceId;
         document.getElementById('task-title').value = '';
         document.getElementById('task-description').value = '';
         document.getElementById('task-link').value = '';
         document.getElementById('task-points-reward').value = '1';
         document.getElementById('task-assignees').selectedIndex = -1;
-        document.getElementById('task-status').value = 'Not started';
+        document.getElementById('task-status').value = 'todo';
+        document.getElementById('task-priority').value = 'medium';
         document.getElementById('task-event-select').value = eventValue;
         renderTaskEventOptions();
+        document.getElementById('task-create-dialog').close();
         await loadEventTasks();
         showToast('Quest added.');
     } catch (error) {
@@ -2623,7 +3322,15 @@ document.getElementById('task-event-select').addEventListener('change', () => {
     void loadEventTasks();
 });
 document.getElementById('task-workspace-filter').addEventListener('change', () => {
+    renderTaskEventOptions();
     void loadEventTasks();
+});
+document.getElementById('task-workspace-create').addEventListener('change', renderTaskEventOptions);
+document.getElementById('task-event-create').addEventListener('change', () => {
+    const selectedEvent = events.find((item) => String(item.id) === document.getElementById('task-event-create').value);
+    if (selectedEvent?.workspace_id) {
+        document.getElementById('task-workspace-create').value = String(selectedEvent.workspace_id);
+    }
 });
 document.getElementById('task-toggle-archived').addEventListener('click', () => {
     archivedTasksView = !archivedTasksView;
@@ -2653,13 +3360,20 @@ document.getElementById('profile-task-list').addEventListener('click', async (ev
 document.querySelectorAll('[data-task-view]').forEach((button) => {
     button.addEventListener('click', () => setTaskView(button.dataset.taskView));
 });
+document.getElementById('task-open-timeline').addEventListener('click', () => setTaskView('calendar'));
+document.getElementById('task-open-projects').addEventListener('click', () => setTaskView('projects'));
 document.getElementById('task-open-create').addEventListener('click', () => {
-    const panel = document.getElementById('task-create-panel');
     const workspaceFilter = document.getElementById('task-workspace-filter').value;
     if (workspaceFilter) document.getElementById('task-workspace-create').value = workspaceFilter;
-    panel.open = true;
-    panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    renderTaskEventOptions();
+    document.getElementById('task-create-dialog').showModal();
     document.getElementById('task-title').focus({ preventScroll: true });
+});
+document.getElementById('task-close-create').addEventListener('click', () => {
+    document.getElementById('task-create-dialog').close();
+});
+document.getElementById('task-create-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) event.currentTarget.close();
 });
 document.getElementById('task-filter-toggle').addEventListener('click', () => {
     const drawer = document.getElementById('task-filter-drawer');
@@ -2672,7 +3386,16 @@ document.getElementById('task-filter-reset').addEventListener('click', () => {
     document.getElementById('task-filter-status').value = '';
     document.getElementById('task-filter-priority').value = '';
     document.getElementById('task-filter-assignee').value = '';
+    taskFilterMine = false;
+    taskFilterOverdue = false;
     renderEventTasks();
+});
+document.querySelectorAll('[data-task-toggle-filter]').forEach((button) => {
+    button.addEventListener('click', () => {
+        if (button.dataset.taskToggleFilter === 'mine') taskFilterMine = !taskFilterMine;
+        if (button.dataset.taskToggleFilter === 'overdue') taskFilterOverdue = !taskFilterOverdue;
+        renderEventTasks();
+    });
 });
 document.querySelectorAll('[data-task-status-shortcut]').forEach((button) => {
     button.addEventListener('click', () => {
@@ -2683,7 +3406,9 @@ document.querySelectorAll('[data-task-status-shortcut]').forEach((button) => {
 document.getElementById('task-active-filters').addEventListener('click', (event) => {
     const button = event.target.closest('[data-task-clear-filter]');
     if (!button) return;
-    document.getElementById(button.dataset.taskClearFilter).value = '';
+    if (button.dataset.taskClearFilter === 'mine') taskFilterMine = false;
+    else if (button.dataset.taskClearFilter === 'overdue') taskFilterOverdue = false;
+    else document.getElementById(button.dataset.taskClearFilter).value = '';
     renderEventTasks();
 });
 document.getElementById('task-filter-drawer').addEventListener('toggle', (event) => {
@@ -2741,19 +3466,139 @@ document.getElementById('task-calendar').addEventListener('click', (event) => {
     const taskButton = event.target.closest('[data-calendar-task]');
     if (!taskButton) return;
     setTaskView('board');
-    const row = document.getElementById(`task-row-${taskButton.dataset.calendarTask}`);
+    const row = eventTaskList.querySelector(`[data-task-card="${Number(taskButton.dataset.calendarTask)}"]`);
     if (!row) return;
     row.scrollIntoView({ behavior: 'smooth', block: 'center' });
     row.querySelector('.task-details')?.setAttribute('open', '');
 });
 
 const eventTaskList = document.getElementById('event-task-list');
+async function createTaskAtStatus(status, title) {
+    const eventValue = document.getElementById('task-event-select').value;
+    const selectedEvent = events.find((item) => String(item.id) === eventValue);
+    const canAssignCommittee = ['executive', 'admin'].includes(currentView);
+    const selectedWorkspaceId = document.getElementById('task-workspace-filter').value;
+    const selectedWorkspace = projectWorkspaces.find((workspace) => String(workspace.id) === selectedWorkspaceId);
+    if (!canAssignCommittee && !selectedEvent && (selectedWorkspace?.name || 'general').toLowerCase() !== 'general') {
+        showToast('Choose an event before creating a task outside the General committee.', true);
+        return;
+    }
+    const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+    const workspaceValue = selectedEvent?.workspace_id ||
+        selectedWorkspaceId ||
+        (canAssignCommittee ? general?.id : null);
+    if (!workspaceValue) {
+        showToast('Select a committee before creating a task.', true);
+        return;
+    }
+    await api('/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify({
+            event_id: eventValue ? Number(eventValue) : null,
+            workspace_id: Number(workspaceValue),
+            title,
+            priority: 'medium',
+            points_reward: 1,
+            workflow_status: status,
+            assignees: [],
+            deadline: '',
+            description: '',
+            link_url: ''
+        })
+    });
+    await loadEventTasks();
+    showToast('Item added to the sprint.');
+}
+
+eventTaskList.addEventListener('click', (event) => {
+    const openButton = event.target.closest('[data-open-task]');
+    if (openButton) {
+        openTaskInspector(openButton.dataset.openTask);
+        return;
+    }
+    const addButton = event.target.closest('[data-task-add-status]');
+    if (addButton) {
+        addButton.closest('.task-kanban-column')?.querySelector('.task-quick-add-form input')?.focus();
+        return;
+    }
+    if (event.target.closest('button, input, select, textarea, a')) return;
+    const row = event.target.closest('[data-task-row]');
+    const card = event.target.closest('[data-task-card-id]');
+    if (row) openTaskInspector(row.dataset.taskRow);
+    else if (card) openTaskInspector(card.dataset.taskCardId);
+});
+eventTaskList.addEventListener('submit', async (event) => {
+    const form = event.target.closest('[data-task-quick-add-form]');
+    if (!form) return;
+    event.preventDefault();
+    const title = form.elements.title.value.trim();
+    if (!title) return;
+    const submitInput = form.elements.title;
+    submitInput.disabled = true;
+    try {
+        await createTaskAtStatus(form.dataset.taskQuickAddForm, title);
+    } catch (error) {
+        showToast(error.message, true);
+    } finally {
+        submitInput.disabled = false;
+    }
+});
+eventTaskList.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('[data-task-card]');
+    if (!card || event.target.closest('button, input, select, textarea, a, summary')) {
+        event.preventDefault();
+        return;
+    }
+    event.dataTransfer.setData('text/plain', card.dataset.taskCard);
+    event.dataTransfer.effectAllowed = 'move';
+    card.classList.add('is-dragging');
+});
+eventTaskList.addEventListener('dragend', () => {
+    eventTaskList.querySelectorAll('.is-dragging, .drop-target').forEach((element) => {
+        element.classList.remove('is-dragging', 'drop-target');
+    });
+});
+eventTaskList.addEventListener('dragover', (event) => {
+    const dropColumn = event.target.closest('[data-task-drop-status]');
+    if (!dropColumn) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    eventTaskList.querySelectorAll('.drop-target').forEach((column) => column.classList.remove('drop-target'));
+    dropColumn.classList.add('drop-target');
+});
+eventTaskList.addEventListener('drop', (event) => {
+    const dropColumn = event.target.closest('[data-task-drop-status]');
+    if (!dropColumn) return;
+    event.preventDefault();
+    const taskId = Number(event.dataTransfer.getData('text/plain'));
+    const task = eventTasks.find((item) => Number(item.id) === taskId);
+    const nextStatus = dropColumn.dataset.taskDropStatus;
+    const currentStatus = task && getTaskWorkflowStatus(task);
+    if (task && nextStatus !== currentStatus) openTaskStatusDialog(task, nextStatus);
+    dropColumn.classList.remove('drop-target');
+});
 async function handleTaskLifecycleClick(event) {
     const deleteTask = event.target.closest('[data-delete-task]');
     const deleteSubtask = event.target.closest('[data-delete-subtask]');
     const archiveTask = event.target.closest('[data-toggle-task-archive]');
+    const statusAction = event.target.closest('[data-task-status-action]');
+    if (statusAction) {
+        const task = eventTasks.find((item) => Number(item.id) === Number(statusAction.dataset.taskStatusAction));
+        if (!task) return;
+        const currentStatus = getTaskWorkflowStatus(task);
+        const nextStatus = {
+            todo: 'in_progress',
+            in_progress: 'review',
+            review: 'done',
+            done: 'todo',
+            stuck: 'in_progress'
+        }[currentStatus];
+        openTaskStatusDialog(task, nextStatus);
+        return;
+    }
     if (!deleteTask && !deleteSubtask && !archiveTask) return;
     const isDeleteTask = Boolean(deleteTask);
+    const deletedTaskId = deleteTask ? Number(deleteTask.dataset.deleteTask) : null;
     if ((isDeleteTask || deleteSubtask) &&
         !window.confirm(isDeleteTask ? 'Delete this task and all its comments, attachments, and subtasks?' : 'Delete this subtask?')) return;
     try {
@@ -2778,6 +3623,10 @@ async function handleTaskLifecycleClick(event) {
             await api(`/api/tasks/${deleteSubtask.dataset.taskId}/subtasks/${deleteSubtask.dataset.deleteSubtask}`, { method: 'DELETE' });
             showToast('Subtask deleted.');
         }
+        if (deletedTaskId === taskInspectorTaskId) {
+            taskInspectorTaskId = null;
+            document.getElementById('task-inspector-drawer').close();
+        }
         await loadEventTasks();
     } catch (error) {
         showToast(error.message, true);
@@ -2786,6 +3635,66 @@ async function handleTaskLifecycleClick(event) {
 
 eventTaskList.addEventListener('click', handleTaskLifecycleClick);
 document.getElementById('task-list-view').addEventListener('click', handleTaskLifecycleClick);
+document.getElementById('task-inspector-content').addEventListener('click', handleTaskLifecycleClick);
+document.getElementById('task-status-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const reason = document.getElementById('task-status-reason').value.trim();
+    if (!pendingTaskStatusChange || !reason || reason.length > 500) {
+        showToast('Enter a reason of 1 to 500 characters.', true);
+        return;
+    }
+    const task = eventTasks.find((item) => Number(item.id) === pendingTaskStatusChange.taskId);
+    if (!task) {
+        document.getElementById('task-status-dialog').close();
+        pendingTaskStatusChange = null;
+        showToast('Task not found. Refresh the board and try again.', true);
+        return;
+    }
+    const { taskId, nextStatus } = pendingTaskStatusChange;
+    const previous = {
+        status: task.status,
+        workflow_status: task.workflow_status,
+        progress: task.progress,
+        progress_updated_by: task.progress_updated_by,
+        progress_updated_at: task.progress_updated_at
+    };
+    task.workflow_status = nextStatus;
+    task.status = taskLegacyStatus(nextStatus);
+    task.progress = nextStatus === 'done' ? 100 : nextStatus === 'todo' ? 0 : nextStatus === 'review' ? 75 : 50;
+    task.progress_updated_by = authenticatedStaff?.name || task.progress_updated_by;
+    task.progress_updated_at = new Date().toISOString();
+    document.getElementById('task-status-dialog').close();
+    pendingTaskStatusChange = null;
+    renderEventTasks();
+    try {
+        await api(`/api/tasks/${taskId}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ workflow_status: nextStatus, reason })
+        });
+        showToast(`Task moved to ${taskStatusLabel(nextStatus)}.`);
+        await loadEventTasks();
+    } catch (error) {
+        Object.assign(task, previous);
+        renderEventTasks();
+        showToast(error.message, true);
+    }
+});
+document.getElementById('task-status-cancel').addEventListener('click', () => {
+    pendingTaskStatusChange = null;
+    document.getElementById('task-status-dialog').close();
+    renderEventTasks();
+});
+document.getElementById('task-status-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) {
+        pendingTaskStatusChange = null;
+        event.currentTarget.close();
+        renderEventTasks();
+    }
+});
+document.getElementById('task-status-dialog').addEventListener('cancel', () => {
+    pendingTaskStatusChange = null;
+    renderEventTasks();
+});
 document.getElementById('task-list-body').addEventListener('change', (event) => {
     const statusSelect = event.target.closest('[data-task-list-status]');
     if (!statusSelect) return;
@@ -2935,6 +3844,47 @@ document.getElementById('project-group-list').addEventListener('change', async (
 });
 
 eventTaskList.addEventListener('change', (event) => {
+    const editWorkspace = event.target.closest('[data-task-edit] [name="workspace_id"]');
+    if (editWorkspace) {
+        const form = editWorkspace.closest('[data-task-edit]');
+        const workspace = projectWorkspaces.find((item) => String(item.id) === editWorkspace.value);
+        const noEventAllowed = ['executive', 'admin'].includes(currentView) || workspace?.name.toLowerCase() === 'general';
+        populateTaskEventSelect(form.elements.event_id, editWorkspace.value, '', noEventAllowed);
+        return;
+    }
+    const editEvent = event.target.closest('[data-task-edit] [name="event_id"]');
+    if (editEvent) return;
+    const statusSelect = event.target.closest('[data-task-inline-status]');
+    if (statusSelect) {
+        const task = eventTasks.find((item) => Number(item.id) === Number(statusSelect.dataset.taskInlineStatus));
+        if (task && statusSelect.value !== getTaskWorkflowStatus(task)) openTaskStatusDialog(task, statusSelect.value);
+        else renderEventTasks();
+        return;
+    }
+    const prioritySelect = event.target.closest('[data-task-inline-priority]');
+    if (prioritySelect) {
+        const task = eventTasks.find((item) => Number(item.id) === Number(prioritySelect.dataset.taskInlinePriority));
+        if (!task || prioritySelect.value === getTaskWorkflowPriority(task)) return;
+        const reason = promptTaskChangeReason('changing this task priority');
+        if (!reason) {
+            renderEventTasks();
+            return;
+        }
+        void (async () => {
+            try {
+                await api(`/api/tasks/${Number(task.id)}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ workflow_priority: prioritySelect.value, reason })
+                });
+                await loadEventTasks();
+                showToast('Priority updated.');
+            } catch (error) {
+                showToast(error.message, true);
+                await loadEventTasks();
+            }
+        })();
+        return;
+    }
     if (event.target.matches('.task-priority-select')) {
         event.target.classList.remove('priority-low', 'priority-medium', 'priority-high');
         event.target.classList.add(`priority-${event.target.value.toLowerCase()}`);
@@ -2977,7 +3927,6 @@ eventTaskList.addEventListener('submit', async (event) => {
             await api(`/api/tasks/${updateForm.dataset.taskUpdate}`, {
                 method: 'PATCH',
                 body: JSON.stringify({
-                    status: updateForm.elements.status.value,
                     priority: updateForm.elements.priority.value,
                     deadline: updateForm.elements.deadline.value,
                     assignees: Array.from(updateForm.elements.assignees.selectedOptions, (option) => option.value),
@@ -2993,12 +3942,10 @@ eventTaskList.addEventListener('submit', async (event) => {
                 description: editForm.elements.description.value.trim(),
                 link_url: editForm.elements.link_url.value.trim(),
                 workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
+                event_id: editForm.elements.event_id.value ? Number(editForm.elements.event_id.value) : null,
                 points_reward: Number(editForm.elements.points_reward.value),
                 reason
             };
-            if (['executive', 'admin'].includes(currentView)) {
-                taskChanges.committee = editForm.elements.committee.value.trim();
-            }
             await api(`/api/tasks/${editForm.dataset.taskEdit}`, {
                 method: 'PATCH',
                 body: JSON.stringify(taskChanges)
@@ -3041,6 +3988,130 @@ eventTaskList.addEventListener('submit', async (event) => {
             showToast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
         }
         await loadEventTasks();
+    } catch (error) {
+        showToast(error.message, true);
+    }
+});
+
+const taskInspectorDrawer = document.getElementById('task-inspector-drawer');
+const taskInspectorContent = document.getElementById('task-inspector-content');
+taskInspectorContent.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-inspector-close]')) return;
+    taskInspectorTaskId = null;
+    taskInspectorDrawer.close();
+});
+taskInspectorDrawer.addEventListener('cancel', () => {
+    taskInspectorTaskId = null;
+});
+taskInspectorDrawer.addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) {
+        taskInspectorTaskId = null;
+        taskInspectorDrawer.close();
+    }
+});
+taskInspectorContent.addEventListener('change', (event) => {
+    const subtaskToggle = event.target.closest('[data-inspector-subtask-toggle]');
+    if (subtaskToggle) {
+        void (async () => {
+            try {
+                await api(`/api/tasks/${subtaskToggle.dataset.taskId}/subtasks/${subtaskToggle.dataset.inspectorSubtaskToggle}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ completed: subtaskToggle.checked })
+                });
+                await loadEventTasks();
+            } catch (error) {
+                showToast(error.message, true);
+                await loadEventTasks();
+            }
+        })();
+        return;
+    }
+    const status = event.target.closest('[name="workflow_status"]');
+    if (status) status.className = `field task-inspector-status status-${status.value}`;
+    const priority = event.target.closest('[name="workflow_priority"]');
+    if (priority) priority.className = `field task-inspector-priority priority-${priority.value}`;
+    const workspaceSelect = event.target.closest('#task-inspector-edit-form [name="workspace_id"]');
+    if (workspaceSelect) {
+        const workspace = projectWorkspaces.find((item) => String(item.id) === workspaceSelect.value);
+        const canUseNoEvent = ['executive', 'admin'].includes(currentView) || workspace?.name.toLowerCase() === 'general';
+        populateTaskEventSelect(
+            taskInspectorContent.querySelector('#task-inspector-edit-form [name="event_id"]'),
+            workspaceSelect.value,
+            '',
+            canUseNoEvent
+        );
+    }
+    const assigneeChip = event.target.closest('.task-assignee-chip input');
+    if (assigneeChip) assigneeChip.closest('.task-assignee-chip').classList.toggle('selected', assigneeChip.checked);
+});
+taskInspectorContent.addEventListener('submit', async (event) => {
+    const editForm = event.target.closest('#task-inspector-edit-form');
+    const subtaskForm = event.target.closest('[data-inspector-add-subtask]');
+    const commentForm = event.target.closest('[data-inspector-comment]');
+    const uploadForm = event.target.closest('[data-inspector-upload]');
+    if (!editForm && !subtaskForm && !commentForm && !uploadForm) return;
+    event.preventDefault();
+    try {
+        if (editForm) {
+            const reason = promptTaskChangeReason('updating this item');
+            if (!reason) return;
+            const payload = {
+                title: editForm.elements.title.value.trim(),
+                workflow_status: editForm.elements.workflow_status.value,
+                workflow_priority: editForm.elements.workflow_priority.value,
+                deadline: editForm.elements.deadline.value,
+                points_reward: Number(editForm.elements.points_reward.value),
+                workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
+                event_id: editForm.elements.event_id.value ? Number(editForm.elements.event_id.value) : null,
+                description: editForm.elements.description.value.trim(),
+                link_url: editForm.elements.link_url.value.trim(),
+                assignees: Array.from(editForm.querySelectorAll('input[name="assignees"]:checked'), (input) => input.value),
+                reason
+            };
+            await api(`/api/tasks/${taskInspectorTaskId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+            taskInspectorTaskId = null;
+            taskInspectorDrawer.close();
+            await loadEventTasks();
+            showToast('Item changes saved.');
+        } else if (subtaskForm) {
+            await api(`/api/tasks/${subtaskForm.dataset.inspectorAddSubtask}/subtasks`, {
+                method: 'POST',
+                body: JSON.stringify({ title: subtaskForm.elements.title.value.trim() })
+            });
+            await loadEventTasks();
+            showToast('Checklist item added.');
+        } else if (commentForm) {
+            await api(`/api/tasks/${commentForm.dataset.inspectorComment}/comments`, {
+                method: 'POST',
+                body: JSON.stringify({ body: commentForm.elements.body.value.trim() })
+            });
+            await loadEventTasks();
+            showToast('Update posted.');
+        } else {
+            const files = Array.from(uploadForm.elements.files.files);
+            if (!files.length) return;
+            const allowedTypes = ['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+            for (const file of files) {
+                if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than 5 MB.`);
+                if (!allowedTypes.includes(file.type)) throw new Error(`${file.name}: only PDF, JPEG, PNG, GIF, and WebP files are supported.`);
+                const dataUrl = await new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = () => resolve(reader.result);
+                    reader.onerror = () => reject(reader.error || new Error(`Could not read ${file.name}.`));
+                    reader.readAsDataURL(file);
+                });
+                await api(`/api/tasks/${uploadForm.dataset.inspectorUpload}/attachments`, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        filename: file.name,
+                        mime_type: file.type,
+                        content_base64: String(dataUrl).split(',')[1]
+                    })
+                });
+            }
+            await loadEventTasks();
+            showToast(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
+        }
     } catch (error) {
         showToast(error.message, true);
     }
