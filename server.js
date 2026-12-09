@@ -1497,35 +1497,66 @@ app.post('/api/members', requireStaff, async (req, res) => {
     }
 });
 
-app.patch('/api/members/:guildId', requireStaff, async (req, res) => {
+app.patch('/api/members/:guildId', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
     const guildId = normalizeGuildId(req.params.guildId);
+    const customId = normalizeGuildId(req.body?.custom_id);
     const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     const role = req.body?.role;
     const tier = req.body?.tier;
-    if (!guildId || guildId.length > 40 || !name || name.length > 100 ||
+    if (!guildId || guildId.length > 40 || !customId || customId.length > 40 ||
+        !name || name.length > 100 ||
         !['Member', 'Officer', 'Executive'].includes(role) ||
         !['VIP', 'Member Plus', 'Regular'].includes(tier)) {
-        return res.status(400).json({ error: 'Enter a valid name, role, and member tier.' });
+        return res.status(400).json({ error: 'Enter a valid guild ID, name, role, and member tier.' });
     }
 
     try {
         const updated = await withWriteTransaction(async () => {
             const target = await dbGet(
-                `SELECT nfc_uid, role FROM members WHERE UPPER(custom_id) = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
+                `SELECT nfc_uid, custom_id, role FROM members
+                 WHERE UPPER(custom_id) = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
                 [guildId]
             );
             if (!target) return { error: 'No member or staff account has that guild ID.', status: 404 };
             if (target.role === 'Admin') return { error: 'The administrator account cannot be edited here.', status: 403 };
-            if (role !== target.role && !['executive', 'admin'].includes(req.staff.role)) {
-                return { error: 'Only executives and administrators can change a member’s role.', status: 403 };
+
+            if (customId !== normalizeGuildId(target.custom_id)) {
+                await dbRun(`DELETE FROM event_task_assignees
+                    WHERE UPPER(guild_id) = UPPER(?) AND EXISTS (
+                        SELECT 1 FROM event_task_assignees existing
+                        WHERE existing.task_id = event_task_assignees.task_id AND UPPER(existing.guild_id) = UPPER(?)
+                    )`, [target.custom_id, customId]);
+                await dbRun(`DELETE FROM event_task_submissions
+                    WHERE UPPER(guild_id) = UPPER(?) AND EXISTS (
+                        SELECT 1 FROM event_task_submissions existing
+                        WHERE existing.task_id = event_task_submissions.task_id AND UPPER(existing.guild_id) = UPPER(?)
+                    )`, [target.custom_id, customId]);
+
+                const guildIdReferences = [
+                    ['event_task_assignees', 'guild_id'],
+                    ['event_task_submissions', 'guild_id'],
+                    ['event_task_audit_logs', 'actor_id'],
+                    ['event_tasks', 'created_by'],
+                    ['event_tasks', 'progress_updated_by'],
+                    ['project_items', 'assignee'],
+                    ['merch_orders', 'buyer_id'],
+                    ['merch_orders', 'cashier_id'],
+                    ['merch_orders', 'voided_by_id']
+                ];
+                for (const [table, column] of guildIdReferences) {
+                    await dbRun(`UPDATE ${table} SET ${column} = ? WHERE UPPER(${column}) = UPPER(?)`,
+                        [customId, target.custom_id]);
+                }
             }
-            await dbRun('UPDATE members SET name = ?, role = ?, tier = ? WHERE nfc_uid = ?',
-                [name, role, tier, target.nfc_uid]);
+
+            await dbRun('UPDATE members SET custom_id = ?, name = ?, role = ?, tier = ? WHERE nfc_uid = ?',
+                [customId, name, role, tier, target.nfc_uid]);
             return { success: true };
         });
         if (updated.error) return res.status(updated.status).json({ error: updated.error });
         return res.json(updated);
     } catch (error) {
+        if (isConstraintError(error)) return res.status(409).json({ error: 'That Guild ID is already registered.' });
         console.error('Could not update member information:', error.message);
         return res.status(500).json({ error: 'Could not update member information.' });
     }
