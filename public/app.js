@@ -56,6 +56,10 @@ const formatMerchPrice = (priceCents) => new Intl.NumberFormat(undefined, {
     currency: 'PHP'
 }).format(Number(priceCents) / 100);
 let pointAdjustments = [];
+let repositoryResources = [];
+let reimbursementClaims = [];
+let repositoryTab = 'templates';
+let repositoryCategory = '';
 let announcements = [];
 const expandedAnnouncementIds = new Set();
 let eventTasks = [];
@@ -168,12 +172,260 @@ function escapeHtml(value) {
     })[character]);
 }
 
+function parseGoogleWorkspaceUrl(rawUrl) {
+    let url;
+    try {
+        url = new URL(String(rawUrl || '').trim());
+    } catch {
+        return null;
+    }
+    const hostname = url.hostname.toLowerCase();
+    if (!['docs.google.com', 'drive.google.com', 'forms.gle'].includes(hostname)) return null;
+    const patterns = [
+        ['doc', /\/document\/d\/([^/]+)/],
+        ['sheet', /\/spreadsheets\/d\/([^/]+)/],
+        ['slide', /\/presentation\/d\/([^/]+)/],
+        ['form', /\/forms\/d\/(?:e\/)?([^/]+)/],
+        ['folder', /\/folders\/([^/?#]+)/],
+        ['file', /\/file\/d\/([^/]+)/]
+    ];
+    const match = patterns.map(([type, pattern]) => [type, url.pathname.match(pattern)]).find(([, result]) => result);
+    if (!match) {
+        if (hostname !== 'forms.gle') return null;
+        const fileId = url.pathname.replace(/^\/+/, '');
+        if (!fileId) return null;
+        return {
+            type: 'form',
+            fileId,
+            sourceUrl: url.toString(),
+            previewUrl: `${url.toString().replace(/[?#].*$/, '')}?embedded=true`,
+            copyUrl: '',
+            downloadUrl: ''
+        };
+    }
+    const [type, result] = match;
+    const fileId = result[1];
+    const parsed = { type, fileId, sourceUrl: url.toString(), previewUrl: '', copyUrl: '', downloadUrl: '' };
+    if (type === 'doc') {
+        parsed.previewUrl = `https://docs.google.com/document/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/document/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/document/d/${fileId}/export?format=docx`;
+    } else if (type === 'sheet') {
+        parsed.previewUrl = `https://docs.google.com/spreadsheets/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/spreadsheets/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/spreadsheets/d/${fileId}/export?format=xlsx`;
+    } else if (type === 'slide') {
+        parsed.previewUrl = `https://docs.google.com/presentation/d/${fileId}/preview`;
+        parsed.copyUrl = `https://docs.google.com/presentation/d/${fileId}/copy`;
+        parsed.downloadUrl = `https://docs.google.com/presentation/d/${fileId}/export?format=pptx`;
+    } else if (type === 'form') {
+        parsed.previewUrl = `https://docs.google.com/forms/d/e/${fileId}/viewform?embedded=true`;
+    } else if (type === 'folder') {
+        parsed.previewUrl = `https://drive.google.com/drive/folders/${fileId}`;
+        parsed.downloadUrl = parsed.previewUrl;
+    } else {
+        parsed.previewUrl = `https://drive.google.com/file/d/${fileId}/preview`;
+        parsed.downloadUrl = `https://drive.google.com/uc?export=download&id=${fileId}`;
+    }
+    return parsed;
+}
+
+function formatRepositoryDate(value) {
+    const date = parseServerTimestamp(value);
+    return Number.isNaN(date.valueOf()) ? '' : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatPhpAmount(cents) {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: 'PHP' }).format(Number(cents || 0) / 100);
+}
+
 function showToast(message, isError = false) {
     const toast = document.createElement('div');
     toast.className = `toast${isError ? ' toast-error' : ''}`;
     toast.textContent = message;
     document.getElementById('toast-container').appendChild(toast);
     window.setTimeout(() => toast.remove(), 3600);
+}
+
+const repositoryTypeNames = {
+    doc: 'Google Doc',
+    sheet: 'Google Sheet',
+    slide: 'Google Slides',
+    form: 'Google Form',
+    folder: 'Drive Folder',
+    file: 'Drive File'
+};
+
+const repositoryTypeIcons = {
+    doc: 'D',
+    sheet: 'S',
+    slide: 'P',
+    form: 'F',
+    folder: '▰',
+    file: '↗'
+};
+
+function canManageRepositoryResource(resource) {
+    return ['executive', 'admin'].includes(currentView) || resource.created_by_uid === authenticatedStaff?.nfc_uid;
+}
+
+function getVisibleRepositoryResources() {
+    const search = document.getElementById('repo-search-input').value.trim().toLowerCase();
+    return repositoryResources.filter((resource) => {
+        const tabMatches = repositoryTab === 'templates'
+            ? ['doc', 'sheet', 'slide', 'file'].includes(resource.resource_type)
+            : repositoryTab === 'assets'
+                ? ['folder', 'file'].includes(resource.resource_type)
+                : resource.resource_type === 'form';
+        const categoryMatches = !repositoryCategory || resource.category === repositoryCategory;
+        const typeMatches = !document.getElementById('repo-type-filter').value ||
+            resource.resource_type === document.getElementById('repo-type-filter').value;
+        const searchable = `${resource.title} ${resource.description} ${resource.category} ${resource.resource_type}`.toLowerCase();
+        return tabMatches && categoryMatches && typeMatches && (!search || searchable.includes(search));
+    });
+}
+
+function resourceDownloadLinks(resource) {
+    if (resource.resource_type === 'folder') {
+        return `<a class="button button-secondary" href="${escapeHtml(resource.download_url)}" target="_blank" rel="noopener">Open folder</a>`;
+    }
+    if (resource.resource_type === 'file') {
+        return `<a class="button button-secondary" href="${escapeHtml(resource.download_url)}" target="_blank" rel="noopener">Download</a>`;
+    }
+    if (resource.resource_type === 'doc') {
+        const base = resource.download_url.replace(/format=[^&]+/, 'format=');
+        return `<a class="button button-secondary" href="${escapeHtml(base)}docx" target="_blank" rel="noopener">DOCX</a>
+            <a class="button button-secondary" href="${escapeHtml(base)}pdf" target="_blank" rel="noopener">PDF</a>`;
+    }
+    if (resource.resource_type === 'sheet') {
+        return `<a class="button button-secondary" href="${escapeHtml(resource.download_url)}" target="_blank" rel="noopener">XLSX</a>`;
+    }
+    if (resource.resource_type === 'slide') {
+        return `<a class="button button-secondary" href="${escapeHtml(resource.download_url)}" target="_blank" rel="noopener">PPTX</a>`;
+    }
+    return '';
+}
+
+function renderRepositoryResources() {
+    const grid = document.getElementById(repositoryTab === 'assets' ? 'repo-assets-grid' : 'repo-resource-grid');
+    const resources = getVisibleRepositoryResources();
+    if (!resources.length) {
+        grid.innerHTML = '<p class="empty-state">No repository resources match these filters.</p>';
+        return;
+    }
+    grid.innerHTML = resources.map((resource) => {
+        const manage = canManageRepositoryResource(resource);
+        const date = formatRepositoryDate(resource.updated_at || resource.created_at);
+        return `<article class="repo-resource-card">
+            <div class="repo-resource-card-header">
+                <span class="repo-resource-type" data-type="${escapeHtml(resource.resource_type)}">${escapeHtml(repositoryTypeIcons[resource.resource_type] || '•')} ${escapeHtml(repositoryTypeNames[resource.resource_type] || resource.resource_type)}</span>
+                <span class="repo-category-tag">${escapeHtml(resource.category)}</span>
+            </div>
+            <h3>${escapeHtml(resource.title)}</h3>
+            <p>${escapeHtml(resource.description || 'No description provided.')}</p>
+            <span class="repo-resource-meta">Added by ${escapeHtml(resource.created_by_name)}${date ? ` · ${escapeHtml(date)}` : ''}</span>
+            <div class="repo-resource-actions">
+                <button class="button button-secondary" type="button" data-repo-preview="${escapeHtml(resource.preview_url)}">Preview</button>
+                ${resource.copy_url ? `<a class="button button-secondary" href="${escapeHtml(resource.copy_url)}" target="_blank" rel="noopener">Use Template</a>` : ''}
+                ${resourceDownloadLinks(resource)}
+                ${manage ? `<button class="button button-quiet" type="button" data-repo-edit="${resource.id}">Edit</button>
+                    <button class="button button-delete" type="button" data-repo-delete="${resource.id}">Delete</button>` : ''}
+            </div>
+        </article>`;
+    }).join('');
+}
+
+function renderPinnedForms() {
+    const forms = getVisibleRepositoryResources().filter((resource) => resource.resource_type === 'form');
+    const officialForm = forms.find((resource) => resource.title.toLowerCase().includes('financial reimbursement'));
+    const cards = [];
+    if (officialForm) {
+        cards.push(officialForm);
+    } else {
+        cards.push({
+            id: null,
+            title: 'Official NCGG Financial Reimbursement Form',
+            description: 'Link the official reimbursement form so officers can complete it without leaving the dashboard.',
+            preview_url: '',
+            source_url: ''
+        });
+    }
+    cards.push(...forms.filter((resource) => resource.id !== officialForm?.id));
+    document.getElementById('repo-pinned-forms').innerHTML = cards.map((form) => `<article class="repo-pinned-form">
+        <span class="repo-resource-type" data-type="form">F Google Form</span>
+        <h3>${escapeHtml(form.title)}</h3>
+        <p>${escapeHtml(form.description || 'Linked officer form.')}</p>
+        <div class="repo-pinned-form-actions">
+            ${form.preview_url
+                ? `<button class="button button-primary" type="button" data-repo-preview="${escapeHtml(form.preview_url)}">Open Embedded Form</button>
+                    <a class="button button-secondary" href="${escapeHtml(form.source_url)}" target="_blank" rel="noopener">Open in New Tab</a>`
+                : '<button class="button button-primary" type="button" data-repo-configure-form>Configure Official Link</button>'}
+        </div>
+    </article>`).join('');
+}
+
+function renderReimbursements() {
+    const total = reimbursementClaims.reduce((sum, claim) => sum + Number(claim.amount_cents || 0), 0);
+    const pending = reimbursementClaims.filter((claim) => claim.status === 'pending_audit').length;
+    const completed = reimbursementClaims.filter((claim) => ['approved', 'disbursed'].includes(claim.status)).length;
+    document.getElementById('reimbursement-total').textContent = formatPhpAmount(total);
+    document.getElementById('reimbursement-pending').textContent = String(pending);
+    document.getElementById('reimbursement-approved').textContent = String(completed);
+    document.getElementById('reimbursement-table-body').innerHTML = reimbursementClaims.length
+        ? reimbursementClaims.map((claim) => {
+            const status = claim.status || 'pending_audit';
+            const statusControl = ['executive', 'admin'].includes(currentView)
+                ? `<select class="reimbursement-status-select" data-reimbursement-status="${claim.id}" aria-label="Update reimbursement status">
+                    ${['pending_audit', 'approved', 'disbursed', 'rejected'].map((value) =>
+                        `<option value="${value}"${value === status ? ' selected' : ''}>${escapeHtml(value.replaceAll('_', ' '))}</option>`).join('')}
+                </select>`
+                : `<span class="reimbursement-status" data-status="${escapeHtml(status)}">${escapeHtml(status.replaceAll('_', ' '))}</span>`;
+            return `<tr>
+                <td><strong>${escapeHtml(claim.purpose)}</strong><small class="table-subtext">${escapeHtml(claim.account_details)}</small></td>
+                <td>${escapeHtml(claim.expense_category)}</td>
+                <td><strong>${escapeHtml(formatPhpAmount(claim.amount_cents))}</strong></td>
+                <td>${escapeHtml(claim.created_by_name)}<small class="table-subtext">${escapeHtml(claim.created_by_role)}</small></td>
+                <td><a href="${escapeHtml(claim.receipt_url)}" target="_blank" rel="noopener">Open receipt</a></td>
+                <td>${statusControl}</td>
+            </tr>`;
+        }).join('')
+        : '<tr><td colspan="6" class="empty-cell">No reimbursement claims have been logged.</td></tr>';
+}
+
+function renderRepositoryHub() {
+    const templates = repositoryResources.filter((resource) => !['form', 'folder'].includes(resource.resource_type)).length;
+    const forms = repositoryResources.filter((resource) => resource.resource_type === 'form').length;
+    const pending = reimbursementClaims.filter((claim) => claim.status === 'pending_audit').length;
+    document.getElementById('repo-kpi-templates').textContent = String(templates);
+    document.getElementById('repo-kpi-forms').textContent = String(forms);
+    document.getElementById('repo-kpi-pending').textContent = String(pending);
+    renderRepositoryResources();
+    renderPinnedForms();
+    renderReimbursements();
+}
+
+async function loadRepositoryData() {
+    try {
+        const [resources, claims] = await Promise.all([
+            api('/api/repository/resources'),
+            api('/api/repository/reimbursements')
+        ]);
+        repositoryResources = resources;
+        reimbursementClaims = claims;
+        await Promise.all([
+            window.offlineStore.replaceRepositoryCache('ncgg_repo_cache', resources),
+            window.offlineStore.replaceRepositoryCache('ncgg_reimbursements_cache', claims)
+        ]);
+    } catch (error) {
+        if (!isNetworkError(error)) {
+            showToast(error.message, true);
+            return;
+        }
+        repositoryResources = await window.offlineStore.listRepositoryCache('ncgg_repo_cache').catch(() => []);
+        reimbursementClaims = await window.offlineStore.listRepositoryCache('ncgg_reimbursements_cache').catch(() => []);
+        showToast('Offline repository data loaded from this device.', true);
+    }
+    renderRepositoryHub();
 }
 
 async function refreshData(syncQueue = true) {
@@ -2208,7 +2460,7 @@ function renderPointHistory() {
 
 function openTab(tabId) {
     if (tabId === 'tab-projects') tabId = 'tab-tasks';
-    const staffTab = ['tab-members', 'tab-events', 'tab-points', 'tab-tasks'].includes(tabId);
+    const staffTab = ['tab-members', 'tab-events', 'tab-repository', 'tab-points', 'tab-tasks'].includes(tabId);
     if (staffTab && currentView === 'member') return;
     if (tabId === 'tab-points' && !['executive', 'admin'].includes(currentView)) return;
     if (tabId === 'tab-admin' && currentView !== 'admin') return;
@@ -2234,6 +2486,7 @@ function openTab(tabId) {
         'tab-merch': 'Guild merch store',
         'tab-members': 'Member database',
         'tab-events': 'Event management',
+        'tab-repository': 'Repository & Forms',
         'tab-points': 'Points adjustment',
         'tab-announcements': 'Guild announcements',
         'tab-tasks': 'Operations & Tasks',
@@ -2252,6 +2505,7 @@ function openTab(tabId) {
     if (tabId === 'tab-events' && currentView !== 'member') {
         void loadProjectWorkspaceOptions().catch((error) => showToast(error.message, true));
     }
+    if (tabId === 'tab-repository') void loadRepositoryData();
     if (tabId === 'tab-attendance' && activeEventSelect.value) window.setTimeout(() => nfcInput.focus(), 80);
 }
 
@@ -4450,4 +4704,186 @@ window.addEventListener('online', () => {
 window.addEventListener('offline', () => {
     updateNetworkStatus();
     refreshData();
+});
+
+function updateRepositoryUrlPreview() {
+    const parsed = parseGoogleWorkspaceUrl(document.getElementById('repo-resource-url').value);
+    const preview = document.getElementById('repo-url-preview');
+    if (!parsed) {
+        preview.innerHTML = '<p class="muted">Paste a supported Google Workspace or Drive link to detect its resource type.</p>';
+        return;
+    }
+    preview.innerHTML = `<p><strong>Detected File Type:</strong> ${escapeHtml(repositoryTypeNames[parsed.type])}</p>
+        <p><strong>Extracted File ID:</strong> ${escapeHtml(parsed.fileId)}</p>
+        <p><strong>Preview:</strong> ${escapeHtml(parsed.previewUrl)}</p>
+        ${parsed.copyUrl ? `<p><strong>Copy:</strong> ${escapeHtml(parsed.copyUrl)}</p>` : ''}
+        ${parsed.downloadUrl ? `<p><strong>Download / Open:</strong> ${escapeHtml(parsed.downloadUrl)}</p>` : ''}`;
+}
+
+function openResourceDialog(resource = null) {
+    document.getElementById('add-repo-resource-title').textContent = resource ? 'Edit repository resource' : 'Add repository resource';
+    document.getElementById('repo-resource-edit-id').value = resource?.id ? String(resource.id) : '';
+    document.getElementById('repo-resource-title').value = resource?.title || '';
+    document.getElementById('repo-resource-description').value = resource?.description || '';
+    document.getElementById('repo-resource-category').value = resource?.category || '';
+    document.getElementById('repo-resource-url').value = resource?.source_url || '';
+    updateRepositoryUrlPreview();
+    document.getElementById('add-repo-resource-dialog').showModal();
+    document.getElementById('repo-resource-title').focus();
+}
+
+function closeResourceDialog() {
+    document.getElementById('add-repo-resource-dialog').close();
+}
+
+function openRepositoryPreview(url, title = 'Repository preview') {
+    if (!url) return;
+    document.getElementById('repo-preview-title').textContent = title;
+    document.getElementById('repo-preview-frame').src = url;
+    document.getElementById('repo-preview-dialog').showModal();
+}
+
+document.querySelectorAll('.repository-tab').forEach((button) => {
+    button.addEventListener('click', () => {
+        repositoryTab = button.dataset.repoTab;
+        document.querySelectorAll('.repository-tab').forEach((tab) => {
+            const selected = tab === button;
+            tab.classList.toggle('active', selected);
+            tab.setAttribute('aria-selected', String(selected));
+        });
+        document.querySelectorAll('[data-repo-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.dataset.repoPanel !== repositoryTab);
+        });
+        renderRepositoryHub();
+    });
+});
+
+document.getElementById('repo-search-input').addEventListener('input', renderRepositoryResources);
+document.getElementById('repo-type-filter').addEventListener('change', renderRepositoryResources);
+document.getElementById('repo-category-filters').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-repo-category]');
+    if (!button) return;
+    repositoryCategory = button.dataset.repoCategory;
+    document.querySelectorAll('[data-repo-category]').forEach((pill) => pill.classList.toggle('active', pill === button));
+    renderRepositoryResources();
+});
+
+document.getElementById('repo-add-resource-button').addEventListener('click', () => openResourceDialog());
+document.getElementById('repo-resource-url').addEventListener('input', updateRepositoryUrlPreview);
+document.getElementById('repo-resource-close').addEventListener('click', closeResourceDialog);
+document.getElementById('repo-resource-cancel').addEventListener('click', closeResourceDialog);
+document.getElementById('add-repo-resource-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const id = document.getElementById('repo-resource-edit-id').value;
+    const body = {
+        title: document.getElementById('repo-resource-title').value,
+        description: document.getElementById('repo-resource-description').value,
+        category: document.getElementById('repo-resource-category').value,
+        source_url: document.getElementById('repo-resource-url').value
+    };
+    if (!parseGoogleWorkspaceUrl(body.source_url)) {
+        showToast('Paste a supported Google Workspace or Drive URL.', true);
+        return;
+    }
+    try {
+        await api(id ? `/api/repository/resources/${id}` : '/api/repository/resources', {
+            method: id ? 'PATCH' : 'POST',
+            body: JSON.stringify(body)
+        });
+        closeResourceDialog();
+        await loadRepositoryData();
+        showToast(id ? 'Repository resource updated.' : 'Repository resource added.');
+    } catch (error) {
+        showToast(error.message, true);
+    }
+});
+
+document.getElementById('repo-resource-grid').addEventListener('click', handleRepositoryResourceAction);
+document.getElementById('repo-assets-grid').addEventListener('click', handleRepositoryResourceAction);
+document.getElementById('repo-pinned-forms').addEventListener('click', (event) => {
+    const previewButton = event.target.closest('[data-repo-preview]');
+    if (previewButton) {
+        openRepositoryPreview(previewButton.dataset.repoPreview, previewButton.closest('.repo-pinned-form')?.querySelector('h3')?.textContent);
+        return;
+    }
+    if (event.target.closest('[data-repo-configure-form]')) {
+        openResourceDialog({
+            title: 'Official NCGG Financial Reimbursement Form',
+            category: 'Finance & Liquidation'
+        });
+    }
+});
+
+async function handleRepositoryResourceAction(event) {
+    const previewButton = event.target.closest('[data-repo-preview]');
+    if (previewButton) {
+        openRepositoryPreview(previewButton.dataset.repoPreview, previewButton.closest('.repo-resource-card')?.querySelector('h3')?.textContent);
+        return;
+    }
+    const editButton = event.target.closest('[data-repo-edit]');
+    if (editButton) {
+        const resource = repositoryResources.find((item) => item.id === Number(editButton.dataset.repoEdit));
+        if (resource) openResourceDialog(resource);
+        return;
+    }
+    const deleteButton = event.target.closest('[data-repo-delete]');
+    if (!deleteButton || !window.confirm('Delete this repository resource?')) return;
+    try {
+        await api(`/api/repository/resources/${deleteButton.dataset.repoDelete}`, { method: 'DELETE' });
+        await loadRepositoryData();
+        showToast('Repository resource deleted.');
+    } catch (error) {
+        showToast(error.message, true);
+    }
+}
+
+document.getElementById('repo-add-reimbursement-button').addEventListener('click', () => {
+    document.getElementById('reimbursement-form').reset();
+    document.getElementById('reimbursement-modal').showModal();
+    document.getElementById('reimbursement-purpose').focus();
+});
+document.getElementById('reimbursement-close').addEventListener('click', () => document.getElementById('reimbursement-modal').close());
+document.getElementById('reimbursement-cancel').addEventListener('click', () => document.getElementById('reimbursement-modal').close());
+document.getElementByById('reimbursement-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const body = {
+        purpose: document.getElementById('reimbursement-purpose').value,
+        expense_category: document.getElementById('reimbursement-category').value,
+        amount: Number(document.getElementById('reimbursement-amount').value),
+        account_details: document.getElementById('reimbursement-account').value,
+        receipt_url: document.getElementById('reimbursement-receipt').value
+    };
+    if (!parseGoogleWorkspaceUrl(body.receipt_url)) {
+        showToast('Use a supported Google Drive receipt link.', true);
+        return;
+    }
+    try {
+        await api('/api/repository/reimbursements', { method: 'POST', body: JSON.stringify(body) });
+        document.getElementById('reimbursement-modal').close();
+        await loadRepositoryData();
+        showToast('Reimbursement claim logged.');
+    } catch (error) {
+        showToast(error.message, true);
+    }
+});
+
+document.getElementById('reimbursement-table-body').addEventListener('change', async (event) => {
+    const select = event.target.closest('[data-reimbursement-status]');
+    if (!select) return;
+    try {
+        await api(`/api/repository/reimbursements/${select.dataset.reimbursementStatus}/status`, {
+            method: 'PATCH',
+            body: JSON.stringify({ status: select.value })
+        });
+        await loadRepositoryData();
+        showToast('Reimbursement status updated.');
+    } catch (error) {
+        showToast(error.message, true);
+        await loadRepositoryData();
+    }
+});
+
+document.getElementById('repo-preview-close').addEventListener('click', () => {
+    document.getElementById('repo-preview-frame').src = 'about:blank';
+    document.getElementById('repo-preview-dialog').close();
 });
