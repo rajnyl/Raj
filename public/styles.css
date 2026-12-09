@@ -2870,7 +2870,8 @@ body[data-active-tab="tab-tasks"] .content-area { padding: 0; }
 .task-inspector-header h2 { margin: 0; color: var(--text-main); font-size: 18px; }
 .task-inspector-header .muted { margin: 5px 0 0; color: var(--text-muted); font-size: 10px; }
 .task-inspector-close { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-muted); background: var(--card-bg); font-size: 18px; }
-.task-inspector-edit-form { display: grid; gap: 13px; overflow-y: auto; padding: 17px 24px; }
+.task-inspector-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.task-inspector-edit-form { display: grid; gap: 13px; padding: 17px 24px; }
 .task-inspector-edit-form label { display: grid; min-width: 0; gap: 6px; color: var(--text-muted); font-size: 8px; font-weight: 750; letter-spacing: .04em; }
 .task-inspector-edit-form .field { min-height: 36px; border-color: var(--border-color); color: var(--text-main); background: var(--card-bg); font-size: 10px; }
 .task-inspector-edit-form .reason-field { min-height: 75px; }
@@ -3038,7 +3039,7 @@ body[data-active-tab="tab-tasks"] .content-area { padding: 0; }
 .repo-url-preview strong { color: var(--text-main); }
 .repo-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 5px; }
 .repo-preview-dialog { width: min(1050px, calc(100vw - 28px)); height: min(760px, calc(100vh - 28px)); padding: 0; border: 0; border-radius: 14px; background: var(--card-bg); }
-.repo-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 13px 16px; border-bottom: 1px solid var(--border-color); }
+.repo-preview-heading { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 13px 16px; border-bottom: 1px solid var(--border-color); background: var(--card-bg); }
 .repo-preview-heading h2 { margin: 0; color: var(--text-main); font-size: 14px; }
 .repo-preview-dialog iframe { display: block; width: 100%; height: calc(100% - 70px); border: 0; background: #fff; }
 
