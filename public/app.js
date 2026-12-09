@@ -412,18 +412,24 @@ async function loadRepositoryData() {
         ]);
         repositoryResources = resources;
         reimbursementClaims = claims;
-        await Promise.all([
-            window.offlineStore.replaceRepositoryCache('ncgg_repo_cache', resources),
-            window.offlineStore.replaceRepositoryCache('ncgg_reimbursements_cache', claims)
-        ]);
+        if (typeof window.offlineStore?.replaceRepositoryCache === 'function') {
+            await Promise.all([
+                window.offlineStore.replaceRepositoryCache('ncgg_repo_cache', resources),
+                window.offlineStore.replaceRepositoryCache('ncgg_reimbursements_cache', claims)
+            ]);
+        }
     } catch (error) {
         if (!isNetworkError(error)) {
             showToast(error.message, true);
             return;
         }
-        repositoryResources = await window.offlineStore.listRepositoryCache('ncgg_repo_cache').catch(() => []);
-        reimbursementClaims = await window.offlineStore.listRepositoryCache('ncgg_reimbursements_cache').catch(() => []);
-        showToast('Offline repository data loaded from this device.', true);
+        if (typeof window.offlineStore?.listRepositoryCache === 'function') {
+            repositoryResources = await window.offlineStore.listRepositoryCache('ncgg_repo_cache').catch(() => []);
+            reimbursementClaims = await window.offlineStore.listRepositoryCache('ncgg_reimbursements_cache').catch(() => []);
+            showToast('Offline repository data loaded from this device.', true);
+        } else {
+            showToast('The repository is unavailable while offline. Reconnect and try again.', true);
+        }
     }
     renderRepositoryHub();
 }
