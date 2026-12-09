@@ -1390,6 +1390,10 @@ function renderTaskEventTasks() {
         }).join('');
         container.innerHTML = `<div class="task-kanban-board">${columns}</div>`;
     } else if (taskView === 'person') {
+        const collapsedPersonKeys = new Set(Array.from(
+            container.querySelectorAll('.task-person-lane:not([open])'),
+            (lane) => lane.dataset.personKey
+        ));
         const people = new Map(members.filter((member) => member.role !== 'Member' && member.custom_id)
             .map((member) => [member.custom_id, { member, tasks: [] }]));
         const unassigned = [];
@@ -1408,14 +1412,16 @@ function renderTaskEventTasks() {
             }
         }
         const personLanes = [...people.values()].sort((left, right) => left.member.name.localeCompare(right.member.name))
-            .map(({ member, tasks }) => `<section class="task-person-lane">
-                <header><span class="workspace-active-avatar">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>
-                    <span><strong>${escapeHtml(member.name)}</strong><small>${tasks.length} ${tasks.length === 1 ? 'item' : 'items'}</small></span></header>
+            .map(({ member, tasks }) => `<details class="task-person-lane" data-person-key="${escapeHtml(member.custom_id)}"${collapsedPersonKeys.has(member.custom_id) ? '' : ' open'}>
+                <summary><span class="workspace-active-avatar">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>
+                    <span><strong>${escapeHtml(member.name)}</strong><small>${tasks.length} ${tasks.length === 1 ? 'item' : 'items'}</small></span></summary>
                 <div class="task-person-lane-items">${tasks.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">No assigned items</p>'}</div>
-            </section>`).join('');
+            </details>`).join('');
         container.innerHTML = `<div class="task-by-person-board">${personLanes}
-            <section class="task-person-lane task-unassigned-lane"><header><span class="task-unassigned-avatar">＋</span><span><strong>Unassigned Items</strong><small>${unassigned.length} ${unassigned.length === 1 ? 'item' : 'items'}</small></span></header>
-                <div class="task-person-lane-items">${unassigned.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">Everything has an owner</p>'}</div></section>
+            <details class="task-person-lane task-unassigned-lane" data-person-key="unassigned"${collapsedPersonKeys.has('unassigned') ? '' : ' open'}>
+                <summary><span class="task-unassigned-avatar">＋</span><span><strong>Unassigned Items</strong><small>${unassigned.length} ${unassigned.length === 1 ? 'item' : 'items'}</small></span></summary>
+                <div class="task-person-lane-items">${unassigned.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">Everything has an owner</p>'}</div>
+            </details>
         </div>`;
     } else {
         container.innerHTML = '';
@@ -1558,7 +1564,7 @@ function renderTaskCalendar(tasks = eventTasks) {
         return `<div class="calendar-day${dateKey === todayString ? ' today' : ''}" aria-label="${dateKey}, ${dayTasks.length} tasks">
             <span class="calendar-day-number">${day}</span>
             <div class="calendar-day-tasks">${dayTasks.map((task) =>
-                `<button class="calendar-task-chip priority-${String(task.priority).toLowerCase()}${Number(task.progress) === 100 ? ' completed' : ''}" type="button" data-calendar-task="${Number(task.id)}" title="${escapeHtml(task.committee)} · ${escapeHtml(task.title)}">
+                `<button class="calendar-task-chip priority-${String(task.priority).toLowerCase()}${Number(task.progress) === 100 ? ' completed' : ''}" type="button" data-calendar-task="${Number(task.id)}" title="${escapeHtml(task.committee)} · ${escapeHtml(task.title)} · Due ${escapeHtml(formatGuildDate(task.deadline))}" aria-label="${escapeHtml(task.title)}, due ${escapeHtml(formatGuildDate(task.deadline))}">
                     <span>${escapeHtml(task.committee)}</span>${escapeHtml(task.title)}
                 </button>`
             ).join('')}</div>
@@ -1573,7 +1579,9 @@ function setTaskView(view) {
     taskView = view;
     const showProjects = view === 'projects';
     const showCalendar = view === 'calendar';
-    document.getElementById('task-calendar-view').classList.toggle('hidden', !showCalendar);
+    const calendarView = document.getElementById('task-calendar-view');
+    calendarView.classList.toggle('hidden', !showCalendar);
+    if (showCalendar) calendarView.open = true;
     document.getElementById('task-kanban-view').classList.toggle('hidden', showCalendar || showProjects);
     document.getElementById('project-mode-content').classList.toggle('hidden', !showProjects);
     document.getElementById('task-workspace-filter').classList.toggle('hidden', showProjects);
