@@ -188,7 +188,7 @@ async function refreshData(syncQueue = true) {
         events = nextEvents;
         attendance = nextAttendance;
         announcements = nextAnnouncements;
-        pointAdjustments = ['officer', 'executive', 'admin'].includes(currentView) ? await api('/api/points/adjustments') : [];
+        pointAdjustments = ['executive', 'admin'].includes(currentView) ? await api('/api/points/adjustments') : [];
         const snapshots = { events, attendance };
         if (currentView === 'admin') {
             snapshots.members = members.filter((member) =>
@@ -2210,6 +2210,7 @@ function openTab(tabId) {
     if (tabId === 'tab-projects') tabId = 'tab-tasks';
     const staffTab = ['tab-members', 'tab-events', 'tab-points', 'tab-tasks'].includes(tabId);
     if (staffTab && currentView === 'member') return;
+    if (tabId === 'tab-points' && !['executive', 'admin'].includes(currentView)) return;
     if (tabId === 'tab-admin' && currentView !== 'admin') return;
     if (tabId === 'tab-profile' && !authenticatedStaff) return;
     document.body.dataset.activeTab = tabId;
@@ -3046,8 +3047,8 @@ document.getElementById('pos-orders-body').addEventListener('click', async (even
 
 document.getElementById('form-adjust-points').addEventListener('submit', async (event) => {
     event.preventDefault();
-    if (!['officer', 'executive', 'admin'].includes(currentView)) {
-        showToast('Only officers, executives, and the administrator can adjust points.', true);
+    if (!['executive', 'admin'].includes(currentView)) {
+        showToast('Only executives and the administrator can adjust points.', true);
         return;
     }
 
