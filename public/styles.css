@@ -2841,12 +2841,16 @@ body[data-active-tab="tab-tasks"] .content-area { padding: 0; }
 .task-workspace-card-footer .task-inline-status { width: 112px; height: 28px; min-width: 0; font-size: 8px; }
 .task-column-empty { margin: 0; padding: 14px 5px; color: var(--text-muted); font-size: 9px; text-align: center; }
 .task-by-person-board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; gap: 10px; }
-.task-person-lane { min-width: 0; padding: 12px; }
-.task-person-lane > header { display: flex; align-items: center; gap: 9px; padding-bottom: 11px; border-bottom: 1px solid var(--border-color); }
-.task-person-lane > header > span:last-child { display: grid; gap: 3px; }
-.task-person-lane > header strong { color: var(--text-main); font-size: 10px; }
-.task-person-lane > header small { color: var(--text-muted); font-size: 8px; }
-.task-person-lane-items { display: grid; gap: 8px; padding-top: 10px; }
+.task-person-lane { min-width: 0; overflow: hidden; padding: 0; border: 1px solid var(--border-color); border-radius: 10px; background: var(--card-bg); }
+.task-person-lane > summary { display: flex; min-height: 54px; align-items: center; gap: 9px; padding: 10px 12px; cursor: pointer; list-style: none; }
+.task-person-lane > summary::-webkit-details-marker { display: none; }
+.task-person-lane > summary::after { margin-left: auto; color: var(--text-muted); content: "＋"; font-size: 13px; }
+.task-person-lane[open] > summary { border-bottom: 1px solid var(--border-color); }
+.task-person-lane[open] > summary::after { content: "−"; }
+.task-person-lane > summary > span:last-child { display: grid; gap: 3px; }
+.task-person-lane > summary strong { color: var(--text-main); font-size: 10px; }
+.task-person-lane > summary small { color: var(--text-muted); font-size: 8px; }
+.task-person-lane-items { display: grid; gap: 8px; padding: 10px 12px 12px; }
 .task-unassigned-avatar { display: grid; width: 32px; height: 32px; place-items: center; border: 1px dashed var(--border-color); border-radius: 50%; color: var(--text-muted); font-size: 15px; }
 .task-inspector-drawer {
     position: fixed;
