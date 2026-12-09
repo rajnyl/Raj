@@ -2961,3 +2961,98 @@ body[data-active-tab="tab-tasks"] .content-area { padding: 0; }
     .task-inspector-drawer[open] { animation: none; }
     .task-sprint-segment { transition: none; }
 }
+
+.repository-hub { display: grid; gap: 16px; }
+.repository-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 24px;
+    padding: 22px;
+    border: 1px solid var(--border-color);
+    border-radius: 14px;
+    background: var(--card-bg);
+    box-shadow: 0 4px 16px #17203308;
+}
+.repository-header h2 { margin: 5px 0 7px; font-size: clamp(21px, 2.4vw, 28px); letter-spacing: -.04em; }
+.repository-header p { margin: 0; }
+.repository-breadcrumb { color: var(--text-muted); font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.repository-header-actions { display: grid; justify-items: end; gap: 12px; }
+.repository-kpis { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.repository-kpis span { padding: 8px 11px; border: 1px solid var(--border-color); border-radius: 20px; color: var(--text-muted); background: var(--bg-color); font-size: 9px; }
+.repository-kpis strong { margin-right: 5px; color: var(--text-main); font-size: 12px; }
+.repository-tabs { display: flex; gap: 5px; padding: 5px; border: 1px solid var(--border-color); border-radius: 11px; background: var(--card-bg); }
+.repository-tab { min-height: 39px; flex: 1; padding: 8px 12px; border: 0; border-radius: 8px; color: var(--text-muted); background: transparent; font-size: 10px; font-weight: 700; }
+.repository-tab.active { color: #fff; background: var(--red); }
+.repository-filter-bar { display: grid; grid-template-columns: minmax(210px, 1fr) auto minmax(130px, 180px); align-items: center; gap: 10px; padding: 12px; border: 1px solid var(--border-color); border-radius: 11px; background: var(--card-bg); }
+.repository-search { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 0 10px; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-muted); background: var(--bg-color); }
+.repository-search .field { min-height: 38px; padding: 0; border: 0; color: var(--text-main); background: transparent; box-shadow: none; }
+.repository-category-filters { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.repo-filter-pill { min-height: 32px; padding: 5px 9px; border: 1px solid var(--border-color); border-radius: 20px; color: var(--text-muted); background: var(--card-bg); font-size: 8px; font-weight: 700; }
+.repo-filter-pill.active { border-color: #f1b3ae; color: var(--red-dark); background: #fff1ef; }
+.repository-type-filter .field { min-height: 38px; border-color: var(--border-color); color: var(--text-main); background: var(--bg-color); }
+.repository-panel { overflow: hidden; border: 1px solid var(--border-color); border-radius: 12px; background: var(--card-bg); }
+.repository-panel .panel-heading { border-color: var(--border-color); }
+.repository-panel .panel-heading h2 { color: var(--text-main); }
+.repository-panel .panel-heading p { color: var(--text-muted); }
+.repo-resource-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 13px; padding: 16px; }
+.repo-resource-card { display: grid; min-width: 0; gap: 11px; padding: 15px; border: 1px solid var(--border-color); border-radius: 11px; background: var(--bg-color); }
+.repo-resource-card-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.repo-resource-type { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 6px; color: #315d98; background: #e7f0ff; font-size: 8px; font-weight: 800; text-transform: uppercase; }
+.repo-resource-type[data-type="sheet"] { color: #18794e; background: #def4e8; }
+.repo-resource-type[data-type="slide"] { color: #9b5b08; background: #fff0cf; }
+.repo-resource-type[data-type="form"] { color: #7543a3; background: #efe3fa; }
+.repo-resource-type[data-type="folder"] { color: #9b6720; background: #fff0d6; }
+.repo-resource-type[data-type="file"] { color: #505a68; background: #e8ebef; }
+.repo-category-tag { color: var(--text-muted); font-size: 8px; font-weight: 700; text-align: right; }
+.repo-resource-card h3 { margin: 0; color: var(--text-main); font-size: 13px; line-height: 1.35; }
+.repo-resource-card p { margin: 0; color: var(--text-muted); font-size: 9px; line-height: 1.55; }
+.repo-resource-meta { color: var(--text-muted); font-size: 8px; }
+.repo-resource-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; }
+.repo-resource-actions .button { min-height: 31px; padding: 0 9px; font-size: 8px; }
+.repo-resource-actions .button-delete { margin-left: auto; }
+.repo-pinned-forms { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; padding: 16px; }
+.repo-pinned-form { display: grid; gap: 10px; padding: 15px; border: 1px solid #d8c4ea; border-radius: 11px; background: #fbf7ff; }
+.repo-pinned-form h3 { margin: 0; color: #3e2855; font-size: 12px; }
+.repo-pinned-form p { margin: 0; color: #705d80; font-size: 9px; line-height: 1.5; }
+.repo-pinned-form-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.reimbursement-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 0 16px 16px; }
+.reimbursement-summary article { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--border-color); border-radius: 10px; background: var(--bg-color); }
+.reimbursement-summary span { color: var(--text-muted); font-size: 8px; font-weight: 700; text-transform: uppercase; }
+.reimbursement-summary strong { color: var(--text-main); font-size: 18px; }
+.repository-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 15px 16px; border-top: 1px solid var(--border-color); }
+.repository-section-heading h3 { margin: 0 0 4px; color: var(--text-main); font-size: 12px; }
+.repository-section-heading p { margin: 0; color: var(--text-muted); font-size: 9px; }
+.reimbursement-status { display: inline-flex; padding: 5px 8px; border-radius: 15px; color: #79540c; background: #fff2d6; font-size: 8px; font-weight: 800; white-space: nowrap; }
+.reimbursement-status[data-status="approved"], .reimbursement-status[data-status="disbursed"] { color: #17643f; background: #def4e8; }
+.reimbursement-status[data-status="rejected"] { color: #9c2d32; background: #fde4e5; }
+.reimbursement-status-select { width: 130px; min-height: 32px; padding: 5px 7px; border: 1px solid var(--border-color); border-radius: 7px; color: var(--text-main); background: var(--card-bg); font-size: 8px; }
+.repo-resource-dialog, .reimbursement-dialog { width: min(620px, calc(100vw - 28px)); padding: 0; border: 0; border-radius: 14px; background: var(--card-bg); }
+.repo-resource-dialog .panel-heading, .reimbursement-dialog .panel-heading { padding: 18px 20px; }
+.repo-resource-dialog .panel-heading h2, .reimbursement-dialog .panel-heading h2 { color: var(--text-main); }
+.repo-resource-dialog .stack-form, .reimbursement-dialog .stack-form { gap: 12px; padding: 20px; }
+.repo-resource-dialog .stack-form label, .reimbursement-dialog .stack-form label { color: var(--text-muted); }
+.repo-resource-dialog .field, .reimbursement-dialog .field { border-color: var(--border-color); color: var(--text-main); background: var(--bg-color); }
+.repo-url-preview { display: grid; gap: 5px; padding: 12px; border: 1px solid var(--border-color); border-radius: 9px; background: var(--bg-color); }
+.repo-url-preview p { margin: 0; color: var(--text-muted); font-size: 9px; overflow-wrap: anywhere; }
+.repo-url-preview strong { color: var(--text-main); }
+.repo-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 5px; }
+.repo-preview-dialog { width: min(1050px, calc(100vw - 28px)); height: min(760px, calc(100vh - 28px)); padding: 0; border: 0; border-radius: 14px; background: var(--card-bg); }
+.repo-preview-heading { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 13px 16px; border-bottom: 1px solid var(--border-color); }
+.repo-preview-heading h2 { margin: 0; color: var(--text-main); font-size: 14px; }
+.repo-preview-dialog iframe { display: block; width: 100%; height: calc(100% - 70px); border: 0; background: #fff; }
+
+@media (max-width: 900px) {
+    .repository-header { align-items: flex-start; flex-direction: column; }
+    .repository-header-actions { width: 100%; justify-items: start; }
+    .repository-kpis { justify-content: flex-start; }
+    .repository-filter-bar { grid-template-columns: minmax(0, 1fr); }
+    .repository-category-filters { justify-content: flex-start; }
+}
+@media (max-width: 620px) {
+    .repository-tabs { overflow-x: auto; }
+    .repository-tab { min-width: 190px; }
+    .repo-resource-grid, .repo-pinned-forms { grid-template-columns: minmax(0, 1fr); }
+    .reimbursement-summary { grid-template-columns: minmax(0, 1fr); }
+    .repository-section-heading { align-items: flex-start; flex-direction: column; }
+}
