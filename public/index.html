@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20261210-officer-points-hidden">
+    <link rel="stylesheet" href="/styles.css?v=20261210-repository-hub">
     <script src="/offline-store.js" defer></script>
-    <script src="/app.js?v=20261210-officer-points-hidden" defer></script>
+    <script src="/app.js?v=20261210-repository-hub" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
@@ -45,6 +45,7 @@
                 <button class="nav-item" id="nav-tab-merch" role="tab" aria-controls="tab-merch" aria-selected="false" tabindex="-1" data-target="tab-merch"><span class="nav-icon" aria-hidden="true">▣</span>Merch store</button>
                 <button class="nav-item staff-only hidden" id="nav-tab-members" role="tab" aria-controls="tab-members" aria-selected="false" tabindex="-1" data-target="tab-members"><span class="nav-icon" aria-hidden="true">♙</span>Member database</button>
                 <button class="nav-item staff-only hidden" id="nav-tab-events" role="tab" aria-controls="tab-events" aria-selected="false" tabindex="-1" data-target="tab-events"><span class="nav-icon" aria-hidden="true">▦</span>Event management</button>
+                <button class="nav-item staff-only hidden" id="nav-tab-repository" role="tab" aria-controls="tab-repository" aria-selected="false" tabindex="-1" data-target="tab-repository"><span class="nav-icon" aria-hidden="true">▤</span>Repository &amp; Forms</button>
                 <button class="nav-item executive-only hidden" id="nav-tab-points" role="tab" aria-controls="tab-points" aria-selected="false" tabindex="-1" data-target="tab-points"><span class="nav-icon" aria-hidden="true">±</span>Points adjustment</button>
                 <button class="nav-item" id="nav-tab-announcements" role="tab" aria-controls="tab-announcements" aria-selected="false" tabindex="-1" data-target="tab-announcements"><span class="nav-icon" aria-hidden="true">▤</span>Announcements</button>
                 <button class="nav-item task-staff-only hidden" id="nav-tab-tasks" role="tab" aria-controls="tab-tasks" aria-selected="false" tabindex="-1" data-target="tab-tasks"><span class="nav-icon" aria-hidden="true">☑</span>Operations &amp; Tasks</button>
@@ -573,6 +574,59 @@
                     </section>
                 </section>
 
+                <section id="tab-repository" class="tab-content hidden repository-hub" role="tabpanel" aria-labelledby="nav-tab-repository" tabindex="0">
+                    <div class="repository-header">
+                        <div>
+                            <p class="repository-breadcrumb">NCGG Operations / Officer Hub</p>
+                            <h2>Repository, Templates &amp; Forms</h2>
+                            <p class="muted">Shared officer resources, linked forms, and reimbursement records in one workspace.</p>
+                        </div>
+                        <div class="repository-header-actions">
+                            <div class="repository-kpis" aria-label="Repository summary">
+                                <span><strong id="repo-kpi-templates">0</strong>Templates</span>
+                                <span><strong id="repo-kpi-forms">0</strong>Linked Forms</span>
+                                <span><strong id="repo-kpi-pending">0</strong>Pending Claims</span>
+                            </div>
+                            <button id="repo-add-resource-button" class="button button-primary" type="button">＋ Add Resource / Link</button>
+                        </div>
+                    </div>
+                    <div class="repository-tabs" role="tablist" aria-label="Repository sections">
+                        <button class="repository-tab active" type="button" role="tab" aria-selected="true" data-repo-tab="templates">Templates &amp; Drive Vault</button>
+                        <button class="repository-tab" type="button" role="tab" aria-selected="false" data-repo-tab="forms">Forms &amp; Reimbursements</button>
+                        <button class="repository-tab" type="button" role="tab" aria-selected="false" data-repo-tab="assets">Shared Drive Folders &amp; Assets</button>
+                    </div>
+                    <div class="repository-filter-bar">
+                        <label class="repository-search"><span aria-hidden="true">⌕</span><input id="repo-search-input" class="field" type="search" placeholder="Search title, description, or category…" autocomplete="off"></label>
+                        <div id="repo-category-filters" class="repository-category-filters" aria-label="Filter repository category">
+                            <button class="repo-filter-pill active" type="button" data-repo-category="">All</button>
+                            <button class="repo-filter-pill" type="button" data-repo-category="Proposals & Letters">Proposals &amp; Letters</button>
+                            <button class="repo-filter-pill" type="button" data-repo-category="Finance & Liquidation">Finance &amp; Liquidation</button>
+                            <button class="repo-filter-pill" type="button" data-repo-category="Pubmats & Branding">Pubmats &amp; Branding</button>
+                            <button class="repo-filter-pill" type="button" data-repo-category="Event Operations">Event Operations</button>
+                        </div>
+                        <label class="repository-type-filter"><span class="sr-only">Filter by file type</span><select id="repo-type-filter" class="field"><option value="">All Types</option><option value="doc">Google Doc</option><option value="sheet">Google Sheet</option><option value="slide">Google Slides</option><option value="form">Google Form</option><option value="folder">Drive Folder</option><option value="file">Drive File</option></select></label>
+                    </div>
+                    <section class="repository-panel" data-repo-panel="templates">
+                        <div class="panel-heading"><div><h2>Templates &amp; Drive Vault</h2><p class="muted">Master documents for proposals, letters, publications, and liquidation sheets.</p></div></div>
+                        <div id="repo-resource-grid" class="repo-resource-grid"><p class="empty-state">Loading repository resources…</p></div>
+                    </section>
+                    <section class="repository-panel hidden" data-repo-panel="forms">
+                        <div class="panel-heading"><div><h2>Forms &amp; Reimbursements</h2><p class="muted">Linked Google Forms and the in-app financial claim tracker.</p></div></div>
+                        <div id="repo-pinned-forms" class="repo-pinned-forms"></div>
+                        <div class="reimbursement-summary" aria-label="Reimbursement summary">
+                            <article><span>Total Claimed</span><strong id="reimbursement-total">₱0.00</strong></article>
+                            <article><span>Pending Audit</span><strong id="reimbursement-pending">0</strong></article>
+                            <article><span>Approved &amp; Disbursed</span><strong id="reimbursement-approved">0</strong></article>
+                        </div>
+                        <div class="repository-section-heading"><div><h3>Financial reimbursement tracker</h3><p class="muted">Log requests and monitor audit, approval, and disbursement status.</p></div><button id="repo-add-reimbursement-button" class="button button-secondary" type="button">＋ Log Reimbursement</button></div>
+                        <div class="table-wrap"><table><thead><tr><th>PURPOSE</th><th>CATEGORY</th><th>AMOUNT</th><th>CLAIMED BY</th><th>RECEIPT</th><th>STATUS</th></tr></thead><tbody id="reimbursement-table-body"><tr><td colspan="6" class="empty-cell">Loading reimbursement claims…</td></tr></tbody></table></div>
+                    </section>
+                    <section class="repository-panel hidden" data-repo-panel="assets">
+                        <div class="panel-heading"><div><h2>Shared Drive Folders &amp; Assets</h2><p class="muted">Quick access to master folders and organization assets.</p></div></div>
+                        <div id="repo-assets-grid" class="repo-resource-grid"><p class="empty-state">Loading shared folders…</p></div>
+                    </section>
+                </section>
+
                 <section id="tab-admin" class="tab-content hidden admin-view" role="tabpanel" aria-labelledby="nav-tab-admin" tabindex="0">
                     <div class="welcome-row"><div><h2>Administrator workspace</h2><p class="muted">Reserved for Rajnyl Guzman · NCGG-001.</p></div><span class="panel-tag">ADMIN ONLY</span></div>
                     <div class="admin-subtabs" role="tablist" aria-label="Administrator tools">
@@ -624,6 +678,33 @@
             </div>
         </main>
     </div>
+    <dialog id="add-repo-resource-dialog" class="app-dialog repo-resource-dialog" aria-labelledby="add-repo-resource-title">
+        <form id="add-repo-resource-form" class="stack-form">
+            <div class="panel-heading"><div><h2 id="add-repo-resource-title">Add repository resource</h2><p class="muted">Paste a Google Drive, Docs, Sheets, Slides, or Forms link.</p></div><button id="repo-resource-close" class="button button-quiet" type="button" aria-label="Close">×</button></div>
+            <input id="repo-resource-edit-id" type="hidden">
+            <div><label for="repo-resource-title">TITLE</label><input id="repo-resource-title" class="field" maxlength="160" required></div>
+            <div><label for="repo-resource-description">DESCRIPTION</label><textarea id="repo-resource-description" class="field reason-field" maxlength="500"></textarea></div>
+            <div><label for="repo-resource-category">CATEGORY</label><select id="repo-resource-category" class="field" required><option value="">Select category</option><option>Proposals &amp; Letters</option><option>Finance &amp; Liquidation</option><option>Pubmats &amp; Branding</option><option>Event Operations</option></select></div>
+            <div><label for="repo-resource-url">GOOGLE WORKSPACE URL</label><input id="repo-resource-url" class="field" type="url" required placeholder="https://docs.google.com/..."></div>
+            <div id="repo-url-preview" class="repo-url-preview" aria-live="polite"><p class="muted">Paste a supported Google link to detect its resource type.</p></div>
+            <div class="repo-dialog-actions"><button class="button button-primary" type="submit">Save resource</button><button id="repo-resource-cancel" class="button button-quiet" type="button">Cancel</button></div>
+        </form>
+    </dialog>
+    <dialog id="reimbursement-modal" class="app-dialog reimbursement-dialog" aria-labelledby="reimbursement-title">
+        <form id="reimbursement-form" class="stack-form">
+            <div class="panel-heading"><div><h2 id="reimbursement-title">Log reimbursement request</h2><p class="muted">Add a claim for officer review and audit.</p></div><button id="reimbursement-close" class="button button-quiet" type="button" aria-label="Close">×</button></div>
+            <div><label for="reimbursement-purpose">EVENT / PURPOSE</label><input id="reimbursement-purpose" class="field" maxlength="240" required></div>
+            <div><label for="reimbursement-category">EXPENSE CATEGORY</label><select id="reimbursement-category" class="field" required><option value="">Select category</option><option>Printing &amp; Supplies</option><option>Tournament Logistics</option><option>Food &amp; Refreshments</option><option>Transport</option><option>Tech / Equipment</option></select></div>
+            <div><label for="reimbursement-amount">AMOUNT (PHP)</label><input id="reimbursement-amount" class="field" type="number" min="0.01" max="10000000" step="0.01" required></div>
+            <div><label for="reimbursement-account">GCASH / BANK ACCOUNT DETAILS</label><textarea id="reimbursement-account" class="field reason-field" maxlength="300" required></textarea></div>
+            <div><label for="reimbursement-receipt">GOOGLE DRIVE RECEIPT FOLDER / FILE LINK</label><input id="reimbursement-receipt" class="field" type="url" required placeholder="https://drive.google.com/..."></div>
+            <div class="repo-dialog-actions"><button class="button button-primary" type="submit">Save claim</button><button id="reimbursement-cancel" class="button button-quiet" type="button">Cancel</button></div>
+        </form>
+    </dialog>
+    <dialog id="repo-preview-dialog" class="app-dialog repo-preview-dialog" aria-labelledby="repo-preview-title">
+        <div class="repo-preview-heading"><div><p class="eyebrow">LIVE RESOURCE PREVIEW</p><h2 id="repo-preview-title">Repository preview</h2></div><button id="repo-preview-close" class="button button-quiet" type="button">Close</button></div>
+        <iframe id="repo-preview-frame" title="Google Workspace resource preview" loading="lazy"></iframe>
+    </dialog>
     <dialog id="pos-receipt-dialog" class="pos-receipt-dialog" aria-label="Purchase receipt">
         <div class="pos-receipt-actions">
             <button id="pos-receipt-print" class="button button-primary" type="button">Print receipt</button>
