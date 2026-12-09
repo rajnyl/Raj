@@ -2864,13 +2864,14 @@ body[data-active-tab="tab-tasks"] .content-area { padding: 0; }
 }
 .task-inspector-drawer::backdrop { background: color-mix(in srgb, var(--text-main) 48%, transparent); }
 @keyframes task-inspector-enter { from { transform: translateX(24px); opacity: .75; } to { transform: translateX(0); opacity: 1; } }
+#task-inspector-content { height: 100%; }
 .task-inspector-shell { display: flex; height: 100%; flex-direction: column; overflow: hidden; color: var(--text-main); background: var(--card-bg); }
 .task-inspector-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 22px 24px 17px; border-bottom: 1px solid var(--border-color); }
 .task-inspector-header .eyebrow { overflow: hidden; max-width: 500px; margin: 0 0 6px; color: #667085; font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .task-inspector-header h2 { margin: 0; color: var(--text-main); font-size: 18px; }
 .task-inspector-header .muted { margin: 5px 0 0; color: var(--text-muted); font-size: 10px; }
 .task-inspector-close { display: grid; width: 32px; height: 32px; flex: 0 0 auto; place-items: center; border: 1px solid var(--border-color); border-radius: 8px; color: var(--text-muted); background: var(--card-bg); font-size: 18px; }
-.task-inspector-scroll { min-height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.task-inspector-scroll { min-height: 0; height: 0; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .task-inspector-edit-form { display: grid; gap: 13px; padding: 17px 24px; }
 .task-inspector-edit-form label { display: grid; min-width: 0; gap: 6px; color: var(--text-muted); font-size: 8px; font-weight: 750; letter-spacing: .04em; }
 .task-inspector-edit-form .field { min-height: 36px; border-color: var(--border-color); color: var(--text-main); background: var(--card-bg); font-size: 10px; }
