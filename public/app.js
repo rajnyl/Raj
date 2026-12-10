@@ -1516,7 +1516,7 @@ function renderTaskInspector() {
                             `                            <option value="${Number(workspace.id)}"${String((selectedWorkspace || general)?.id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
                         ).join('')}</select></label>
                         <label>GUILD POINTS<input class="field" type="text" value="2 pts (fixed)" readonly></label>
-                        <label>EVENT<select class="field" name="event_id" required></select></label>
+                        <label>EVENT<select class="field" name="event_id"></select></label>
                     </div>
                     <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000"></textarea></label>
                     <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" placeholder="https://…"></label>
@@ -1574,7 +1574,7 @@ function renderTaskInspector() {
                     `<option value="${Number(workspace.id)}"${String(task.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
                 ).join('')}</select></label>
                 <label>GUILD POINTS<input class="field" type="text" value="2 pts (fixed)" readonly></label>
-                <label>EVENT<select class="field" name="event_id" required></select></label>
+                <label>EVENT<select class="field" name="event_id"></select></label>
             </div>
             ${renderTaskVerificationBadge(task)}
             <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
@@ -1814,9 +1814,23 @@ async function loadProfileTasks(notifyNewAssignments = false) {
         `<article class="profile-task">
             <div class="profile-task-copy">
                 <strong>${escapeHtml(task.title)}</strong>
-                <small>${escapeHtml(task.workspace_name ? `${task.workspace_name} · ` : '')}${escapeHtml(task.event_name || 'General task')} · ${escapeHtml(task.committee)} · ${escapeHtml(TASK_WORKFLOW_PRIORITIES.find((item) => item.value === getTaskWorkflowPriority(task))?.label || 'Medium')} priority</small>
+                <small>${escapeHtml(task.workspace_name || task.committee || 'General')} · ${escapeHtml(task.event_name || 'Committee-level task')}</small>
                 ${task.description ? `<small class="profile-task-description">${escapeHtml(task.description)}</small>` : ''}
-                ${task.deadline ? `<small>Due ${escapeHtml(formatGuildDate(task.deadline))}</small>` : ''}
+                <div class="profile-task-details">
+                    <span><b>Committee</b>${escapeHtml(task.workspace_name || task.committee || 'General')}</span>
+                    <span><b>Event</b>${escapeHtml(task.event_name || 'None')}</span>
+                    <span><b>Priority</b>${escapeHtml(TASK_WORKFLOW_PRIORITIES.find((item) => item.value === getTaskWorkflowPriority(task))?.label || 'Medium')}</span>
+                    <span><b>Due</b>${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : 'No deadline'}</span>
+                    <span><b>Points</b>${Number(task.points_reward || 2)} pts</span>
+                    <span><b>Progress</b>${Number(task.progress || 0)}%</span>
+                    <span><b>Assignees</b>${task.assignees?.length ? escapeHtml(task.assignees.map((guildId) =>
+                        members.find((member) => member.custom_id === guildId)?.name || guildId
+                    ).join(', ')) : 'Unassigned'}</span>
+                    <span><b>Checklist</b>${(task.subtasks || []).filter((item) => item.completed === true || Number(item.completed) === 1).length}/${(task.subtasks || []).length} complete</span>
+                    <span><b>Updates</b>${Number(task.comment_count || 0)}</span>
+                    <span><b>Attachments</b>${Number(task.attachment_count || 0)}</span>
+                </div>
+                ${task.link_url ? `<a class="profile-task-link" href="${escapeHtml(task.link_url)}" target="_blank" rel="noopener noreferrer">Open task reference link</a>` : ''}
             </div>
             <span class="role-pill">${escapeHtml(taskStatusLabel(getTaskWorkflowStatus(task)))}</span>
             <button class="button button-secondary profile-task-submit" type="button" data-task-submission="${Number(task.id)}" data-submitted="${task.submitted ? 'true' : 'false'}">
