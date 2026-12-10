@@ -321,7 +321,7 @@
                 <section id="tab-events" class="tab-content hidden" role="tabpanel" aria-labelledby="nav-tab-events" tabindex="0">
                     <div class="welcome-row"><div><h2>Event management</h2><p class="muted">Create events and set attendance reward points.</p></div></div>
                     <div class="management-grid event-grid">
-                        <section class="panel form-panel">
+                        <section class="panel form-panel executive-only hidden">
                             <div class="panel-heading"><div><h2>Create an event</h2><p class="muted">Events appear in the NFC check-in selector.</p></div></div>
                             <form id="form-create-event" class="stack-form">
                                 <div><label for="event-workspace">COMMITTEE</label><select class="field" id="event-workspace" required><option value="">Select a committee</option></select></div>
@@ -474,24 +474,6 @@
                             <button id="task-filter-toggle" class="task-toolbar-icon-button hidden" type="button" aria-expanded="false" aria-controls="task-filter-drawer" aria-label="Show advanced task filters" title="More filters">☷</button>
                         </div>
                     </section>
-                    <dialog id="task-create-dialog" class="app-dialog task-create-dialog" aria-labelledby="task-create-heading">
-                        <section class="panel task-create-panel">
-                            <div class="panel-heading"><div><h2 id="task-create-heading">Create a task</h2><p class="muted">Assign members and add a reward for completed work.</p></div><button id="task-close-create" class="button button-quiet" type="button" aria-label="Close task form">×</button></div>
-                            <form id="form-create-task" class="task-create-form">
-                                <div><label for="task-workspace-create">COMMITTEE</label><select class="field" id="task-workspace-create" required><option value="">Select a committee</option></select><p class="field-hint">Tasks belong to a committee and may optionally be linked to one of its events.</p></div>
-                                <div><label for="task-event-create">EVENT (OPTIONAL)</label><select class="field" id="task-event-create"><option value="">Committee task (not event-linked)</option></select></div>
-                                <div><label for="task-title">QUEST / TASK</label><input class="field" id="task-title" maxlength="160" required></div>
-                                <div><label for="task-priority">PRIORITY</label><select class="field" id="task-priority"><option value="medium">Medium</option><option value="high">High</option><option value="urgent">Critical</option><option value="low">Low</option></select></div>
-                                <div><label for="task-points-reward">QUEST REWARD (POINTS)</label><input class="field" id="task-points-reward" type="number" min="1" max="10000" step="1" value="1" required></div>
-                                <div><label for="task-assignees">ASSIGNED MEMBERS (SELECT MULTIPLE)</label><select class="field" id="task-assignees" multiple size="4" aria-describedby="task-assignees-hint"></select><p id="task-assignees-hint" class="field-hint">Hold Ctrl (Windows) or Command (Mac) to select multiple members.</p></div>
-                                <div><label for="task-status">STATUS</label><select class="field" id="task-status"><option value="todo">To Do</option><option value="in_progress">Working on it</option><option value="review">In Review</option><option value="done">Done</option><option value="stuck">Stuck</option></select></div>
-                                <div><label for="task-deadline">DEADLINE</label><input class="field" id="task-deadline" type="date"><p class="field-hint">Optional due date; tasks with deadlines appear in the calendar.</p></div>
-                                <div class="task-description-field"><label for="task-description">DETAILS</label><textarea class="field reason-field" id="task-description" maxlength="5000"></textarea></div>
-                                <div class="task-description-field"><label for="task-link">LINK (OPTIONAL)</label><input class="field" id="task-link" type="url" maxlength="2000" placeholder="https://…"></div>
-                                <button class="button button-primary" type="submit">＋ Add task</button>
-                            </form>
-                        </section>
-                    </dialog>
                     <dialog id="task-inspector-drawer" class="app-dialog task-inspector-drawer" aria-label="Task inspector">
                         <div id="task-inspector-content"></div>
                     </dialog>
@@ -702,7 +684,7 @@
         </form>
     </dialog>
     <dialog id="repo-preview-dialog" class="app-dialog repo-preview-dialog" aria-labelledby="repo-preview-title">
-        <div class="repo-preview-heading"><div><p class="eyebrow">LIVE RESOURCE PREVIEW</p><h2 id="repo-preview-title">Repository preview</h2></div><button id="repo-preview-close" class="button button-quiet" type="button">Close</button></div>
+        <div class="repo-preview-heading"><div><p class="eyebrow">LIVE RESOURCE PREVIEW</p><h2 id="repo-preview-title">Repository preview</h2></div><button id="repo-preview-close" class="button button-quiet" type="button" aria-label="Close repository preview">Close</button></div>
         <iframe id="repo-preview-frame" title="Google Workspace resource preview" loading="lazy"></iframe>
     </dialog>
     <dialog id="pos-receipt-dialog" class="pos-receipt-dialog" aria-label="Purchase receipt">
