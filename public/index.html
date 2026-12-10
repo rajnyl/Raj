@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20261210-timeline-deadlines">
+    <link rel="stylesheet" href="/styles.css?v=20261211-mobile-overhaul">
     <script src="/offline-store.js?v=20261210-repository-cache-fix" defer></script>
-    <script src="/app.js?v=20261210-timeline-deadlines" defer></script>
+    <script src="/app.js?v=20261211-mobile-overhaul-4" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
@@ -23,7 +23,7 @@
                 <div><label for="login-guild-id">GUILD ID</label><input id="login-guild-id" class="field" type="text" maxlength="80" autocomplete="username" required></div>
                 <div><label for="login-password">PASSWORD</label><input id="login-password" class="field" type="password" autocomplete="current-password" required></div>
                 <p id="login-error" class="auth-error hidden" role="alert"></p>
-                <button class="button button-primary full-width" type="submit">Sign in</button>
+                <button id="login-submit" class="button button-primary full-width" type="submit">Sign in</button>
             </form>
             <button id="btn-member-view" class="button button-quiet full-width" type="button">Continue without signing in</button>
         </section>
@@ -56,12 +56,16 @@
                 <button id="btn-logout" class="button button-quiet full-width">Staff sign in</button>
             </div>
         </aside>
-        <button class="sidebar-scrim hidden" id="sidebar-scrim" type="button" aria-label="Close workspace menu"></button>
+        <button class="sidebar-backdrop hidden" id="sidebar-backdrop" type="button" aria-label="Close workspace menu"></button>
 
         <main class="main-area">
+            <header class="mobile-top-app-bar" id="mobile-top-app-bar">
+                <button id="mobile-sidebar-toggle" class="mobile-sidebar-toggle" type="button" aria-label="Open workspace menu" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">☰</span></button>
+                <div class="mobile-top-title"><strong id="mobile-page-title">Guild overview</strong><span><span id="mobile-role-badge">Member</span> · <span id="mobile-sync-status"><span class="status-dot"></span>Connecting…</span></span></div>
+                <span class="mobile-user-avatar" id="mobile-user-avatar" aria-label="Current user role">M</span>
+            </header>
             <header class="topbar">
                 <div class="topbar-brand">
-                    <button class="sidebar-toggle" id="sidebar-toggle" type="button" aria-label="Open workspace menu" aria-controls="sidebar" aria-expanded="false"><span aria-hidden="true">☰</span></button>
                     <img class="topbar-logo" src="/images/ncgg-logo.jpg" alt="NCGG logo">
                     <div><p class="eyebrow">NU CEBU GAMING GUILD</p><h1 id="page-title">Guild overview</h1></div>
                 </div>
@@ -208,6 +212,10 @@
                             </div>
                         </aside>
                     </div>
+                    <button id="mobile-pos-cart-bar" class="mobile-pos-cart-bar" type="button" aria-label="View order summary">
+                        <span>View Cart (<strong id="mobile-pos-cart-count">0 items</strong>)</span>
+                        <strong id="mobile-pos-cart-total">₱0.00</strong>
+                    </button>
                     </section>
                     <section class="pos-view-panel hidden" data-pos-panel="orders">
                         <div class="panel">
