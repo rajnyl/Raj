@@ -39,6 +39,40 @@ function formatGuildDate(dateString) {
         day: 'numeric',
         year: 'numeric'
     });
+
+    document.getElementById('events-table-body').addEventListener('change', async (event) => {
+        const select = event.target.closest('[data-event-committee]');
+        if (!select) return;
+        if (!['executive', 'admin'].includes(currentView)) {
+            showToast('Only executives and the administrator can edit events.', true);
+            await refreshData();
+            return;
+        }
+        const workspaceId = Number(select.value);
+        if (!workspaceId) {
+            await refreshData();
+            showToast('Choose a committee for this event.', true);
+            return;
+        }
+        const reason = promptTaskChangeReason('assigning this event to a committee');
+        if (!reason) {
+            await refreshData();
+            return;
+        }
+        select.disabled = true;
+        try {
+            await api(`/api/events/${select.dataset.eventCommittee}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ workspace_id: workspaceId, reason })
+            });
+            await refreshData();
+            await loadProjectWorkspaceOptions();
+            showToast('Event committee updated.');
+        } catch (error) {
+            showToast(error.message, true);
+            await refreshData();
+        }
+    });
 }
 
 let members = [];
@@ -76,6 +110,7 @@ let activityCalendarDate = getGuildCalendarStart();
 let activityCalendarSelectedDate = getGuildDateString();
 let activityCalendarView = 'month';
 let taskView = 'table';
+let taskInspectorCreateMode = false;
 let eventScope = 'active';
 let currentView = 'member';
 let authenticatedStaff = null;
@@ -170,6 +205,22 @@ function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, (character) => ({
         '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
     })[character]);
+}
+
+function canVerifyTaskPoints() {
+    return ['executive', 'admin'].includes(currentView);
+}
+
+function renderTaskVerificationBadge(task) {
+    if (getTaskWorkflowStatus(task) !== 'done') return '';
+    const verified = task.points_verified === true || Number(task.points_verified) === 1;
+    return `<span class="task-verification-badge ${verified ? 'verified' : 'pending'}">${verified ? 'Verified (+2 pts)' : 'Pending Verification (+2 pts)'}</span>`;
+}
+
+function renderTaskVerificationAction(task) {
+    if (!canVerifyTaskPoints() || getTaskWorkflowStatus(task) !== 'done' ||
+        task.points_verified === true || Number(task.points_verified) === 1) return '';
+    return `<button class="button button-secondary task-verify-button" type="button" data-verify-task="${Number(task.id)}">Verify &amp; Award 2 Pts</button>`;
 }
 
 function parseGoogleWorkspaceUrl(rawUrl) {
@@ -749,18 +800,6 @@ async function loadProjectWorkspaceOptions() {
 }
 
 function updateTaskWorkspaceOptions() {
-    const select = document.getElementById('task-workspace-create');
-    if (select) {
-        const selected = select.value;
-        select.innerHTML = '<option value="">Select a committee</option>' + projectWorkspaces.map((workspace) =>
-            `<option value="${Number(workspace.id)}">${escapeHtml(workspace.name)}</option>`
-        ).join('');
-        if (projectWorkspaces.some((workspace) => String(workspace.id) === selected)) select.value = selected;
-        else if (!selected) {
-            const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
-            if (general) select.value = String(general.id);
-        }
-    }
     const filter = document.getElementById('task-workspace-filter');
     if (filter) {
         const selectedFilter = filter.value;
@@ -802,20 +841,6 @@ function renderTaskEventOptions() {
     if (note) note.textContent = selectedEvent
         ? `${selectedEvent.workspace_name || 'Unassigned committee'} / ${selectedEvent.name} · ${selectedEvent.event_date}`
         : 'All events · committee-level tasks included';
-    const createSelect = document.getElementById('task-event-create');
-    if (createSelect) {
-        const createValue = createSelect.value;
-        const createWorkspaceId = document.getElementById('task-workspace-create').value;
-        const canAssignCommittee = ['executive', 'admin'].includes(currentView);
-        const committeeEvents = events.filter((event) =>
-            event.workspace_id && (!canAssignCommittee || String(event.workspace_id) === createWorkspaceId)
-        );
-        createSelect.innerHTML = `<option value="">${canAssignCommittee ? 'Committee task (not event-linked)' : 'General committee task (not event-linked)'}</option>` + committeeEvents.map((event) =>
-            `<option value="${Number(event.id)}">${escapeHtml(event.workspace_name || 'Committee')} / ${escapeHtml(event.name)} · ${escapeHtml(event.event_date)}</option>`
-        ).join('');
-        if (committeeEvents.some((event) => String(event.id) === createValue)) createSelect.value = createValue;
-        else createSelect.value = '';
-    }
 }
 
 function renderTaskAssigneeOptions() {
@@ -823,9 +848,7 @@ function renderTaskAssigneeOptions() {
     const options = guildMembers.map((member) =>
         `<option value="${escapeHtml(member.custom_id)}">${escapeHtml(member.name)} · ${escapeHtml(member.custom_id)} · ${escapeHtml(member.role)}</option>`
     ).join('');
-    const createSelect = document.getElementById('task-assignees');
     const filterSelect = document.getElementById('task-filter-assignee');
-    if (createSelect) createSelect.innerHTML = options || '<option disabled>No staff members available</option>';
     if (filterSelect) {
         const selected = filterSelect.value;
         filterSelect.innerHTML = '<option value="">All assignees</option>' + options;
@@ -1099,7 +1122,7 @@ function renderEventTasksLegacy() {
                                 <label>EVENT<select class="field" name="event_id"><option value="">Committee-level task</option>${events.filter((item) =>
                                     String(item.workspace_id) === String(task.workspace_id)
                                 ).map((item) => `<option value="${Number(item.id)}"${String(task.event_id) === String(item.id) ? ' selected' : ''}>${escapeHtml(item.name)} · ${escapeHtml(item.event_date)}</option>`).join('')}</select></label>
-                                <label>QUEST REWARD (POINTS)<input class="field" name="points_reward" type="number" min="1" max="10000" step="1" required value="${Number(task.points_reward || 1)}"></label>
+                                <label>GUILD POINTS<input class="field" type="text" value="2 pts (fixed)" readonly></label>
                                 <label class="task-edit-wide">DETAILS<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
                                 <label class="task-edit-wide">LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
                                 <button class="button button-secondary" type="submit">Save task details</button>
@@ -1251,6 +1274,7 @@ function renderTaskWorkspaceCard(task) {
             <span class="task-workspace-card-priority priority-${priority}">${TASK_WORKFLOW_PRIORITIES.find((item) => item.value === priority)?.label || 'Medium'}</span>
         </div>
         <button class="task-workspace-card-title" type="button" data-open-task="${Number(task.id)}">${escapeHtml(task.title)}</button>
+        ${renderTaskVerificationBadge(task)}
         <div class="task-workspace-card-meta">
             <span class="task-workspace-card-due${isOverdue ? ' overdue' : ''}">${task.deadline ? `${isOverdue ? 'Overdue · ' : 'Due '}${escapeHtml(formatGuildDate(task.deadline))}` : 'No due date'}</span>
             <span class="task-workspace-card-comments">${subtasks.length ? `${completedSubtasks}/${subtasks.length} subtasks · ` : ''}${(task.comments || []).length} updates</span>
@@ -1368,7 +1392,7 @@ function renderTaskEventTasks() {
                             <td>${renderTaskPersonStack(task)}</td>
                             <td>${renderTaskStatusSelect(task)}</td><td>${renderTaskPrioritySelect(task)}</td>
                             <td class="task-table-due${isOverdue ? ' overdue' : ''}">${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : '—'}</td>
-                            <td class="task-table-points">${Number(task.points_reward || 0)} pts</td>
+                            <td class="task-table-points">${renderTaskVerificationBadge(task) || '2 pts'}${renderTaskVerificationAction(task)}</td>
                         </tr>`;
                     }).join('')}
                     ${tasks.length ? '' : `<tr><td class="task-group-empty" colspan="6">${escapeHtml(noMatches)}</td></tr>`}
@@ -1435,8 +1459,18 @@ function renderEventTasks() {
 }
 
 function openTaskInspector(taskId) {
+    if (taskId === null || taskId === undefined) {
+        taskInspectorCreateMode = true;
+        taskInspectorTaskId = null;
+        renderTaskInspector();
+        const drawer = document.getElementById('task-inspector-drawer');
+        if (!drawer.open) drawer.showModal();
+        document.getElementById('task-inspector-title-input').focus({ preventScroll: true });
+        return;
+    }
     const task = eventTasks.find((item) => Number(item.id) === Number(taskId));
     if (!task) return;
+    taskInspectorCreateMode = false;
     taskInspectorTaskId = Number(task.id);
     renderTaskInspector();
     const drawer = document.getElementById('task-inspector-drawer');
@@ -1458,6 +1492,46 @@ function populateTaskEventSelect(select, workspaceId, selectedEventId, canUseNoE
 
 function renderTaskInspector() {
     const container = document.getElementById('task-inspector-content');
+    if (taskInspectorCreateMode) {
+        const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
+        const selectedWorkspaceId = document.getElementById('task-workspace-filter').value;
+        const selectedWorkspace = projectWorkspaces.find((workspace) => String(workspace.id) === selectedWorkspaceId);
+        container.innerHTML = `<div class="task-inspector-shell">
+            <header class="task-inspector-header">
+                <div><p class="eyebrow">NEW TASK</p><h2>Create New Task</h2><p class="muted">Create an item with a fixed reward of 2 guild points.</p></div>
+                <button class="task-inspector-close" type="button" data-inspector-close aria-label="Close task details">×</button>
+            </header>
+            <div class="task-inspector-scroll">
+                <form id="task-inspector-edit-form" class="task-inspector-edit-form">
+                    <label class="task-inspector-title-label">ITEM TITLE<input id="task-inspector-title-input" class="field" name="title" maxlength="160" required></label>
+                    <div class="task-inspector-field-grid">
+                        <label>STATUS<select class="field task-inspector-status status-todo" name="workflow_status">${TASK_WORKFLOW_STATUSES.map((item) => `<option value="${item.value}"${item.value === 'todo' ? ' selected' : ''}>${item.label}</option>`).join('')}</select></label>
+                        <label>PRIORITY<select class="field task-inspector-priority priority-medium" name="workflow_priority">${TASK_WORKFLOW_PRIORITIES.map((item) => `<option value="${item.value}"${item.value === 'medium' ? ' selected' : ''}>${item.label}</option>`).join('')}</select></label>
+                        <label>DUE DATE<input class="field" name="deadline" type="date"></label>
+                        <label>COMMITTEE<select class="field" name="workspace_id" required${['executive', 'admin'].includes(currentView) ? '' : ' disabled'}><option value="">Select a committee</option>${projectWorkspaces.map((workspace) =>
+                            `                            <option value="${Number(workspace.id)}"${String((selectedWorkspace || general)?.id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
+                        ).join('')}</select></label>
+                        <label>GUILD POINTS<input class="field" type="text" value="2 pts (fixed)" readonly></label>
+                        <label>EVENT<select class="field" name="event_id" required></select></label>
+                    </div>
+                    <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000"></textarea></label>
+                    <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" placeholder="https://…"></label>
+                    <fieldset class="task-assignee-picker"><legend>PEOPLE</legend><div class="task-assignee-chips">${members.filter((member) => member.custom_id).map((member) => {
+                        const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+                        return `<label class="task-assignee-chip"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)}</span></label>`;
+                    }).join('') || '<span class="muted">No members available</span>'}</div></fieldset>
+                </form>
+            </div>
+            <footer class="task-inspector-footer">
+                <span></span><button class="button button-quiet" type="button" data-inspector-close>Cancel</button>
+                <button class="button button-primary" type="submit" form="task-inspector-edit-form">Create task</button>
+            </footer>
+        </div>`;
+        const workspaceSelect = container.querySelector('[name="workspace_id"]');
+        const eventSelect = container.querySelector('[name="event_id"]');
+        populateTaskEventSelect(eventSelect, workspaceSelect.value, null, ['executive', 'admin'].includes(currentView) || general?.name.toLowerCase() === 'general');
+        return;
+    }
     const task = eventTasks.find((item) => Number(item.id) === Number(taskInspectorTaskId));
     if (!task) {
         container.innerHTML = '<div class="task-inspector-empty">This item is no longer available.</div>';
@@ -1495,9 +1569,10 @@ function renderTaskInspector() {
                 <label>COMMITTEE<select class="field" name="workspace_id" required${canEditCommittee ? '' : ' disabled'}><option value="">Select a committee</option>${projectWorkspaces.map((workspace) =>
                     `<option value="${Number(workspace.id)}"${String(task.workspace_id) === String(workspace.id) ? ' selected' : ''}>${escapeHtml(workspace.name)}</option>`
                 ).join('')}</select></label>
-                <label>GUILD POINTS<input class="field" name="points_reward" type="number" min="1" max="10000" step="1" required value="${Number(task.points_reward || 1)}"></label>
+                <label>GUILD POINTS<input class="field" type="text" value="2 pts (fixed)" readonly></label>
                 <label>EVENT<select class="field" name="event_id" required></select></label>
             </div>
+            ${renderTaskVerificationBadge(task)}
             <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
             <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
             <fieldset class="task-assignee-picker"><legend>PEOPLE</legend><div class="task-assignee-chips">${members.filter((member) => member.custom_id).map((member) => {
@@ -1530,6 +1605,7 @@ function renderTaskInspector() {
         </section>
         </div>
         <footer class="task-inspector-footer">
+            ${renderTaskVerificationAction(task)}
             <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete item</button>
             <button class="button button-quiet" type="button" data-toggle-task-archive="${Number(task.id)}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore' : 'Archive'}</button>
             <button class="button button-quiet" type="button" data-inspector-close>Cancel</button>
@@ -1725,7 +1801,7 @@ async function loadProfileTasks(notifyNewAssignments = false) {
     profileTasks = tasks;
     const submittedCount = tasks.filter((task) => task.submitted === true || Number(task.submitted) === 1).length;
     const earnedPoints = tasks.reduce((total, task) => total +
-        (task.submitted === true || Number(task.submitted) === 1 ? Number(task.points_awarded ?? task.points_reward ?? 0) : 0), 0);
+        (task.points_verified === true || Number(task.points_verified) === 1 ? Number(task.points_awarded ?? 2) : 0), 0);
     const notice = document.getElementById('profile-task-notice');
     notice.textContent = tasks.length
         ? `${tasks.length} quest${tasks.length === 1 ? '' : 's'} · ${submittedCount} submitted · ${earnedPoints.toLocaleString()} quest points earned.`
@@ -1740,7 +1816,7 @@ async function loadProfileTasks(notifyNewAssignments = false) {
             </div>
             <span class="role-pill">${escapeHtml(taskStatusLabel(getTaskWorkflowStatus(task)))}</span>
             <button class="button button-secondary profile-task-submit" type="button" data-task-submission="${Number(task.id)}" data-submitted="${task.submitted ? 'true' : 'false'}">
-                ${task.submitted ? `Undo submission (−${Number(task.points_awarded ?? task.points_reward ?? 0)} points)` : `Submit quest (+${Number(task.points_reward || 0)} points)`}
+                ${task.submitted ? 'Undo submission' : 'Submit for verification'}
             </button>
         </article>`
     ).join('') : '<p class="empty-state">No tasks assigned to you.</p>';
@@ -2210,7 +2286,7 @@ function renderEvents() {
             <td>${escapeHtml(event.event_date)}</td>
             <td><span class="event-points">+${Number(event.points)} pts</span></td>
             <td><span class="event-status${event.closed_at ? ' closed' : ''}">${event.closed_at ? 'Closed' : 'Open'}</span></td>
-            <td class="align-right event-actions">${!event.closed_at && ['executive', 'admin'].includes(currentView) ? `<button class="button button-close-event" type="button" data-close-event="${Number(event.id)}">Close</button>` : ''}<button class="button button-delete" type="button" data-delete-event="${Number(event.id)}">Delete</button></td>
+            <td class="align-right event-actions">${['executive', 'admin'].includes(currentView) ? `${!event.closed_at ? `<button class="button button-close-event" type="button" data-close-event="${Number(event.id)}">Close</button>` : ''}<button class="button button-delete" type="button" data-delete-event="${Number(event.id)}">Delete</button>` : 'Read-only'}</td>
         </tr>`).join('');
 }
 
@@ -2537,13 +2613,6 @@ function setView(role) {
     document.querySelectorAll('.executive-only').forEach((element) => element.classList.toggle('hidden', !['executive', 'admin'].includes(role)));
     document.querySelectorAll('.admin-only').forEach((element) => element.classList.toggle('hidden', role !== 'admin'));
     document.querySelectorAll('.task-staff-only').forEach((element) => element.classList.toggle('hidden', !isOfficer));
-    const canAssignCommittee = ['executive', 'admin'].includes(role);
-    const createWorkspace = document.getElementById('task-workspace-create');
-    createWorkspace.disabled = !canAssignCommittee;
-    if (!canAssignCommittee) {
-        const general = projectWorkspaces.find((workspace) => workspace.name.toLowerCase() === 'general');
-        createWorkspace.value = general ? String(general.id) : '';
-    }
     renderTaskEventOptions();
     document.querySelectorAll('.signed-in-only').forEach((element) => element.classList.toggle('hidden', !authenticatedStaff));
     document.getElementById('profile-quest-panel').classList.toggle('hidden', !authenticatedStaff);
@@ -2593,11 +2662,9 @@ document.getElementById('login-form').addEventListener('submit', async (event) =
 document.getElementById('project-create-quest').addEventListener('click', async () => {
     try {
         await loadProjectWorkspaceOptions();
-        document.getElementById('task-workspace-create').value = String(projectBoard.workspace_id);
         openTab('tab-tasks');
-        renderTaskEventOptions();
-        document.getElementById('task-create-dialog').showModal();
-        document.getElementById('task-title').focus();
+        document.getElementById('task-workspace-filter').value = String(projectBoard.workspace_id);
+        openTaskInspector(null);
     } catch (error) {
         showToast(error.message, true);
     }
@@ -2953,6 +3020,10 @@ document.getElementById('pos-access-list').addEventListener('submit', async (eve
 
 document.getElementById('form-create-event').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!['executive', 'admin'].includes(currentView)) {
+        showToast('Only executives and the administrator can create events.', true);
+        return;
+    }
     const payload = {
         workspace_id: Number(document.getElementById('event-workspace').value),
         name: document.getElementById('event-name').value.trim(),
@@ -3359,34 +3430,6 @@ document.getElementById('events-table-body').addEventListener('click', async (ev
             await api(`/api/events/${closeButton.dataset.closeEvent}/close`, {
                 method: 'POST'
             });
-            document.getElementById('events-table-body').addEventListener('change', async (event) => {
-                const select = event.target.closest('[data-event-committee]');
-                if (!select) return;
-                const workspaceId = Number(select.value);
-                if (!workspaceId) {
-                    await refreshData();
-                    showToast('Choose a committee for this event.', true);
-                    return;
-                }
-                const reason = promptTaskChangeReason('assigning this event to a committee');
-                if (!reason) {
-                    await refreshData();
-                    return;
-                }
-                select.disabled = true;
-                try {
-                    await api(`/api/events/${select.dataset.eventCommittee}`, {
-                        method: 'PATCH',
-                        body: JSON.stringify({ workspace_id: workspaceId, reason })
-                    });
-                    await refreshData();
-                    await loadProjectWorkspaceOptions();
-                    showToast('Event committee updated.');
-                } catch (error) {
-                    showToast(error.message, true);
-                    await refreshData();
-                }
-            });
             await refreshData();
             showToast('Event closed. Check-ins are no longer available.');
         } catch (error) {
@@ -3396,6 +3439,10 @@ document.getElementById('events-table-body').addEventListener('click', async (ev
     }
     const button = event.target.closest('[data-delete-event]');
     if (!button) return;
+    if (!['executive', 'admin'].includes(currentView)) {
+        showToast('Only executives and the administrator can delete events.', true);
+        return;
+    }
     try {
         await api(`/api/events/${button.dataset.deleteEvent}`, { method: 'DELETE' });
         await refreshData();
@@ -3541,52 +3588,6 @@ document.getElementById('announcement-clear-filters').addEventListener('click', 
     renderAnnouncements();
 });
 
-document.getElementById('form-create-task').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const eventValue = document.getElementById('task-event-create').value;
-    const workspaceValue = document.getElementById('task-workspace-create').value;
-    const canAssignCommittee = ['executive', 'admin'].includes(currentView);
-    const workspace = projectWorkspaces.find((item) => String(item.id) === workspaceValue);
-    if (!canAssignCommittee && !eventValue && workspace?.name.toLowerCase() !== 'general') {
-        showToast('Choose an event before creating a task outside the General committee.', true);
-        return;
-    }
-    const selectedEvent = events.find((item) => String(item.id) === eventValue);
-    const effectiveWorkspaceId = selectedEvent?.workspace_id || workspaceValue;
-    const payload = {
-        event_id: eventValue ? Number(eventValue) : null,
-        workspace_id: effectiveWorkspaceId ? Number(effectiveWorkspaceId) : null,
-        title: document.getElementById('task-title').value.trim(),
-        priority: document.getElementById('task-priority').value,
-        points_reward: Number(document.getElementById('task-points-reward').value),
-        status: document.getElementById('task-status').value,
-        assignees: Array.from(document.getElementById('task-assignees').selectedOptions, (option) => option.value),
-        deadline: document.getElementById('task-deadline').value,
-        description: document.getElementById('task-description').value.trim(),
-        link_url: document.getElementById('task-link').value.trim(),
-        progress: 0
-    };
-    try {
-        await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
-        archivedTasksView = false;
-        document.getElementById('task-workspace-filter').value = effectiveWorkspaceId;
-        document.getElementById('task-title').value = '';
-        document.getElementById('task-description').value = '';
-        document.getElementById('task-link').value = '';
-        document.getElementById('task-points-reward').value = '1';
-        document.getElementById('task-assignees').selectedIndex = -1;
-        document.getElementById('task-status').value = 'todo';
-        document.getElementById('task-priority').value = 'medium';
-        document.getElementById('task-event-select').value = eventValue;
-        renderTaskEventOptions();
-        document.getElementById('task-create-dialog').close();
-        await loadEventTasks();
-        showToast('Quest added.');
-    } catch (error) {
-        showToast(error.message, true);
-    }
-});
-
 document.getElementById('task-event-select').addEventListener('change', () => {
     renderTaskEventOptions();
     void loadEventTasks();
@@ -3594,13 +3595,6 @@ document.getElementById('task-event-select').addEventListener('change', () => {
 document.getElementById('task-workspace-filter').addEventListener('change', () => {
     renderTaskEventOptions();
     void loadEventTasks();
-});
-document.getElementById('task-workspace-create').addEventListener('change', renderTaskEventOptions);
-document.getElementById('task-event-create').addEventListener('change', () => {
-    const selectedEvent = events.find((item) => String(item.id) === document.getElementById('task-event-create').value);
-    if (selectedEvent?.workspace_id) {
-        document.getElementById('task-workspace-create').value = String(selectedEvent.workspace_id);
-    }
 });
 document.getElementById('task-toggle-archived').addEventListener('click', () => {
     archivedTasksView = !archivedTasksView;
@@ -3619,8 +3613,8 @@ document.getElementById('profile-task-list').addEventListener('click', async (ev
         });
         await loadProfile();
         showToast(submitted
-            ? `Quest submitted. You earned ${result.points_delta} point${result.points_delta === 1 ? '' : 's'}.`
-            : `Submission undone. ${Math.abs(result.points_delta)} point${Math.abs(result.points_delta) === 1 ? '' : 's'} deducted.`);
+            ? 'Quest submitted. Points await executive or admin verification.'
+            : 'Submission undone.');
     } catch (error) {
         button.disabled = false;
         showToast(error.message, true);
@@ -3633,17 +3627,7 @@ document.querySelectorAll('[data-task-view]').forEach((button) => {
 document.getElementById('task-open-timeline').addEventListener('click', () => setTaskView('calendar'));
 document.getElementById('task-open-projects').addEventListener('click', () => setTaskView('projects'));
 document.getElementById('task-open-create').addEventListener('click', () => {
-    const workspaceFilter = document.getElementById('task-workspace-filter').value;
-    if (workspaceFilter) document.getElementById('task-workspace-create').value = workspaceFilter;
-    renderTaskEventOptions();
-    document.getElementById('task-create-dialog').showModal();
-    document.getElementById('task-title').focus({ preventScroll: true });
-});
-document.getElementById('task-close-create').addEventListener('click', () => {
-    document.getElementById('task-create-dialog').close();
-});
-document.getElementById('task-create-dialog').addEventListener('click', (event) => {
-    if (event.target === event.currentTarget) event.currentTarget.close();
+    openTaskInspector(null);
 });
 document.getElementById('task-filter-toggle').addEventListener('click', () => {
     const drawer = document.getElementById('task-filter-drawer');
@@ -3768,7 +3752,7 @@ async function createTaskAtStatus(status, title) {
             workspace_id: Number(workspaceValue),
             title,
             priority: 'medium',
-            points_reward: 1,
+            points_reward: 2,
             workflow_status: status,
             assignees: [],
             deadline: '',
@@ -3848,6 +3832,19 @@ eventTaskList.addEventListener('drop', (event) => {
     dropColumn.classList.remove('drop-target');
 });
 async function handleTaskLifecycleClick(event) {
+    const verifyTask = event.target.closest('[data-verify-task]');
+    if (verifyTask) {
+        verifyTask.disabled = true;
+        try {
+            const result = await api(`/api/tasks/${verifyTask.dataset.verifyTask}/verify`, { method: 'POST' });
+            await loadEventTasks();
+            showToast(result.already_verified ? 'Task was already verified.' : `Task verified. ${result.awarded} points awarded.`);
+        } catch (error) {
+            verifyTask.disabled = false;
+            showToast(error.message, true);
+        }
+        return;
+    }
     const deleteTask = event.target.closest('[data-delete-task]');
     const deleteSubtask = event.target.closest('[data-delete-subtask]');
     const archiveTask = event.target.closest('[data-toggle-task-archive]');
@@ -4213,7 +4210,6 @@ eventTaskList.addEventListener('submit', async (event) => {
                 link_url: editForm.elements.link_url.value.trim(),
                 workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
                 event_id: editForm.elements.event_id.value ? Number(editForm.elements.event_id.value) : null,
-                points_reward: Number(editForm.elements.points_reward.value),
                 reason
             };
             await api(`/api/tasks/${editForm.dataset.taskEdit}`, {
@@ -4266,16 +4262,34 @@ eventTaskList.addEventListener('submit', async (event) => {
 const taskInspectorDrawer = document.getElementById('task-inspector-drawer');
 const taskInspectorContent = document.getElementById('task-inspector-content');
 taskInspectorContent.addEventListener('click', (event) => {
+    const verifyButton = event.target.closest('[data-verify-task]');
+    if (verifyButton) {
+        void (async () => {
+            verifyButton.disabled = true;
+            try {
+                const result = await api(`/api/tasks/${verifyButton.dataset.verifyTask}/verify`, { method: 'POST' });
+                await loadEventTasks();
+                showToast(result.already_verified ? 'Task was already verified.' : `Task verified. ${result.awarded} points awarded.`);
+            } catch (error) {
+                verifyButton.disabled = false;
+                showToast(error.message, true);
+            }
+        })();
+        return;
+    }
     if (!event.target.closest('[data-inspector-close]')) return;
     taskInspectorTaskId = null;
+    taskInspectorCreateMode = false;
     taskInspectorDrawer.close();
 });
 taskInspectorDrawer.addEventListener('cancel', () => {
     taskInspectorTaskId = null;
+    taskInspectorCreateMode = false;
 });
 taskInspectorDrawer.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) {
         taskInspectorTaskId = null;
+        taskInspectorCreateMode = false;
         taskInspectorDrawer.close();
     }
 });
@@ -4323,26 +4337,30 @@ taskInspectorContent.addEventListener('submit', async (event) => {
     event.preventDefault();
     try {
         if (editForm) {
-            const reason = promptTaskChangeReason('updating this item');
-            if (!reason) return;
             const payload = {
                 title: editForm.elements.title.value.trim(),
                 workflow_status: editForm.elements.workflow_status.value,
                 workflow_priority: editForm.elements.workflow_priority.value,
                 deadline: editForm.elements.deadline.value,
-                points_reward: Number(editForm.elements.points_reward.value),
                 workspace_id: editForm.elements.workspace_id.value ? Number(editForm.elements.workspace_id.value) : null,
                 event_id: editForm.elements.event_id.value ? Number(editForm.elements.event_id.value) : null,
                 description: editForm.elements.description.value.trim(),
                 link_url: editForm.elements.link_url.value.trim(),
-                assignees: Array.from(editForm.querySelectorAll('input[name="assignees"]:checked'), (input) => input.value),
-                reason
+                assignees: Array.from(editForm.querySelectorAll('input[name="assignees"]:checked'), (input) => input.value)
             };
-            await api(`/api/tasks/${taskInspectorTaskId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+            if (taskInspectorCreateMode) {
+                await api('/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+                showToast('Task created with a fixed 2-point reward.');
+            } else {
+                const reason = promptTaskChangeReason('updating this item');
+                if (!reason) return;
+                await api(`/api/tasks/${taskInspectorTaskId}`, { method: 'PATCH', body: JSON.stringify({ ...payload, reason }) });
+                showToast('Item changes saved.');
+            }
             taskInspectorTaskId = null;
+            taskInspectorCreateMode = false;
             taskInspectorDrawer.close();
             await loadEventTasks();
-            showToast('Item changes saved.');
         } else if (subtaskForm) {
             await api(`/api/tasks/${subtaskForm.dataset.inspectorAddSubtask}/subtasks`, {
                 method: 'POST',
@@ -4761,8 +4779,13 @@ function openRepositoryPreview(url, title = 'Repository preview') {
 
 function closeRepositoryPreview() {
     const dialog = document.getElementById('repo-preview-dialog');
-    document.getElementById('repo-preview-frame').src = 'about:blank';
-    if (dialog.open) dialog.close();
+    const frame = document.getElementById('repo-preview-frame');
+    frame.src = 'about:blank';
+    if (typeof dialog.close === 'function' && dialog.open) dialog.close();
+    else {
+        dialog.classList.remove('open', 'active');
+        dialog.style.display = 'none';
+    }
 }
 
 document.querySelectorAll('.repository-tab').forEach((button) => {
@@ -4906,4 +4929,10 @@ document.getElementById('reimbursement-table-body').addEventListener('change', a
 });
 
 document.getElementById('repo-preview-close').addEventListener('click', closeRepositoryPreview);
-document.getElementById('repo-preview-dialog').addEventListener('cancel', closeRepositoryPreview);
+document.getElementById('repo-preview-dialog').addEventListener('cancel', (event) => {
+    event.preventDefault();
+    closeRepositoryPreview();
+});
+document.getElementById('repo-preview-dialog').addEventListener('click', (event) => {
+    if (event.target === event.currentTarget) closeRepositoryPreview();
+});
