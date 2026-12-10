@@ -1,4 +1,5 @@
 const loginOverlay = document.getElementById('login-overlay');
+document.querySelectorAll('.table-wrap').forEach((wrapper) => wrapper.classList.add('table-responsive-wrapper'));
 const nfcForm = document.getElementById('nfc-form');
 const nfcInput = document.getElementById('nfc-input');
 const activeEventSelect = document.getElementById('active-event-select');
@@ -173,12 +174,15 @@ async function loadAnnouncements() {
 async function updateNetworkStatus() {
     const queued = await window.offlineStore.listCheckins();
     const badge = document.getElementById('database-status');
+    const mobileBadge = document.getElementById('mobile-sync-status');
     if (!navigator.onLine || !cloudReachable) {
         const pending = queued.filter((item) => item.status === 'pending').length;
         const failed = queued.filter((item) => item.status === 'failed').length;
         badge.textContent = `Offline · ${pending} check-ins waiting${failed ? ` · ${failed} need review` : ''}`;
+        mobileBadge.innerHTML = `<span class="status-dot offline"></span>Offline${pending ? ` · ${pending} pending` : ''}`;
     } else {
         badge.textContent = databaseMode === 'cloud' ? 'Shared cloud database' : 'Local database';
+        mobileBadge.innerHTML = `<span class="status-dot"></span>${databaseMode === 'cloud' ? 'Cloud synced' : 'Local database'}`;
         const failed = queued.filter((item) => item.status === 'failed').length;
         if (failed) badge.textContent += ` · ${failed} need review`;
         else if (queued.some((item) => item.status === 'pending')) badge.textContent += ' · syncing check-ins';
@@ -1933,9 +1937,16 @@ function renderMerchCart() {
     document.getElementById('pos-cart-subtotal').textContent = formatMerchPrice(totalCents);
     document.getElementById('pos-cart-discount').textContent = `−${formatMerchPrice(discountCents)}`;
     document.getElementById('pos-cart-total').textContent = formatMerchPrice(totalCents - discountCents);
+    const itemCount = Array.from(merchCart.values()).reduce((total, quantity) => total + quantity, 0);
+    document.getElementById('mobile-pos-cart-count').textContent = `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`;
+    document.getElementById('mobile-pos-cart-total').textContent = formatMerchPrice(totalCents - discountCents);
     document.getElementById('pos-amount-paid').placeholder = `Leave blank to pay in full (${(totalCents / 100).toFixed(2)})`;
     renderPosPaymentControls(totalCents - discountCents);
 }
+
+document.getElementById('mobile-pos-cart-bar').addEventListener('click', () => {
+    document.querySelector('.pos-cart')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+});
 
 function renderPosPaymentControls(totalCents) {
     const isTab = document.getElementById('pos-payment-method').value === 'tab_utang';
@@ -2585,6 +2596,7 @@ function openTab(tabId) {
         'tab-admin': 'Admin workspace'
     };
     document.getElementById('page-title').textContent = titles[tabId] || 'NCGG dashboard';
+    document.getElementById('mobile-page-title').textContent = titles[tabId] || 'NCGG dashboard';
     if (tabId === 'tab-profile' && authenticatedStaff) {
         void loadProfile().catch((error) => showToast(error.message, true));
     }
@@ -2624,6 +2636,9 @@ function setView(role) {
     renderMembers();
     document.getElementById('display-role').textContent = role.charAt(0).toUpperCase() + role.slice(1);
     document.getElementById('user-avatar').textContent = role.charAt(0).toUpperCase();
+    document.getElementById('mobile-user-avatar').textContent = role.charAt(0).toUpperCase();
+    document.getElementById('mobile-user-avatar').setAttribute('aria-label', `${role} account`);
+    document.getElementById('mobile-role-badge').textContent = role.charAt(0).toUpperCase() + role.slice(1);
     document.getElementById('btn-logout').textContent = authenticatedStaff ? 'Sign out' : 'Guild sign in';
     loginOverlay.classList.add('hidden');
     openTab(authenticatedStaff ? 'tab-profile' : 'tab-dashboard');
@@ -2636,7 +2651,11 @@ document.getElementById('login-form').addEventListener('submit', async (event) =
     event.preventDefault();
     const errorLabel = document.getElementById('login-error');
     errorLabel.classList.add('hidden');
-    const submit = event.currentTarget.querySelector('button[type="submit"]');
+    const submit = document.getElementById('login-submit');
+    if (!submit) {
+        showToast('The sign-in button is unavailable. Reload the page and try again.', true);
+        return;
+    }
     submit.disabled = true;
     try {
         const result = await api('/api/auth/login', {
@@ -2697,9 +2716,9 @@ document.getElementById('btn-logout').addEventListener('click', async () => {
 });
 
 const navigation = document.querySelector('.navigation');
-const mobileNavigation = window.matchMedia('(max-width: 640px)');
-const sidebarToggle = document.getElementById('sidebar-toggle');
-const sidebarScrim = document.getElementById('sidebar-scrim');
+const mobileNavigation = window.matchMedia('(max-width: 768px)');
+const sidebarToggle = document.getElementById('mobile-sidebar-toggle');
+const sidebarBackdrop = document.getElementById('sidebar-backdrop');
 const sidebarCollapseToggle = document.getElementById('sidebar-collapse-toggle');
 const globalSearchDialog = document.getElementById('global-search-dialog');
 let globalSearchResults = [];
@@ -2818,10 +2837,12 @@ sidebarCollapseToggle.addEventListener('click', () => {
     sidebarCollapseToggle.querySelectorAll('span')[1].textContent = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
 });
 function setSidebarOpen(isOpen) {
+    if (!mobileNavigation.matches) isOpen = false;
     document.body.classList.toggle('sidebar-open', isOpen);
     sidebarToggle.setAttribute('aria-expanded', String(isOpen));
     sidebarToggle.setAttribute('aria-label', isOpen ? 'Close workspace menu' : 'Open workspace menu');
-    sidebarScrim.classList.toggle('hidden', !isOpen);
+    sidebarBackdrop.classList.toggle('hidden', !isOpen);
+    document.body.style.overflow = isOpen ? 'hidden' : '';
 }
 const syncNavigationOrientation = () => {
     navigation.setAttribute('aria-orientation', 'vertical');
@@ -2830,7 +2851,7 @@ const syncNavigationOrientation = () => {
 syncNavigationOrientation();
 mobileNavigation.addEventListener('change', syncNavigationOrientation);
 sidebarToggle.addEventListener('click', () => setSidebarOpen(!document.body.classList.contains('sidebar-open')));
-sidebarScrim.addEventListener('click', () => setSidebarOpen(false));
+sidebarBackdrop.addEventListener('click', () => setSidebarOpen(false));
 document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && document.body.classList.contains('sidebar-open')) {
         setSidebarOpen(false);
@@ -4889,14 +4910,14 @@ document.getElementById('repo-add-reimbursement-button').addEventListener('click
 });
 document.getElementById('reimbursement-close').addEventListener('click', () => document.getElementById('reimbursement-modal').close());
 document.getElementById('reimbursement-cancel').addEventListener('click', () => document.getElementById('reimbursement-modal').close());
-document.getElementByById('reimbursement-form').addEventListener('submit', async (event) => {
+window.document.getElementById('reimbursement-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const body = {
-        purpose: document.getElementById('reimbursement-purpose').value,
-        expense_category: document.getElementById('reimbursement-category').value,
-        amount: Number(document.getElementById('reimbursement-amount').value),
-        account_details: document.getElementById('reimbursement-account').value,
-        receipt_url: document.getElementById('reimbursement-receipt').value
+        purpose: window.document.getElementById('reimbursement-purpose').value,
+        expense_category: window.document.getElementById('reimbursement-category').value,
+        amount: Number(window.document.getElementById('reimbursement-amount').value),
+        account_details: window.document.getElementById('reimbursement-account').value,
+        receipt_url: window.document.getElementById('reimbursement-receipt').value
     };
     if (!parseGoogleWorkspaceUrl(body.receipt_url)) {
         showToast('Use a supported Google Drive receipt link.', true);
@@ -4904,7 +4925,7 @@ document.getElementByById('reimbursement-form').addEventListener('submit', async
     }
     try {
         await api('/api/repository/reimbursements', { method: 'POST', body: JSON.stringify(body) });
-        document.getElementById('reimbursement-modal').close();
+        window.document.getElementById('reimbursement-modal').close();
         await loadRepositoryData();
         showToast('Reimbursement claim logged.');
     } catch (error) {
