@@ -1496,11 +1496,40 @@ app.get('/api/profile/tasks', requireAuthenticatedAccount, async (req, res) => {
              ORDER BY CASE WHEN t.deadline IS NULL THEN 1 ELSE 0 END, t.deadline, t.id DESC`,
             [req.staff.custom_id]
         );
+        const taskIds = tasks.map((task) => task.id);
+        const [assignees, subtasks, comments, attachments] = taskIds.length
+            ? await Promise.all([
+                dbAll(
+                    `SELECT task_id, guild_id FROM event_task_assignees
+                     WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY guild_id`,
+                    taskIds
+                ),
+                dbAll(
+                    `SELECT id, task_id, title, completed FROM event_task_subtasks
+                     WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY id`,
+                    taskIds
+                ),
+                dbAll(
+                    `SELECT task_id FROM event_task_comments
+                     WHERE task_id IN (${taskIds.map(() => '?').join(',')})`,
+                    taskIds
+                ),
+                dbAll(
+                    `SELECT task_id FROM event_task_attachments
+                     WHERE task_id IN (${taskIds.map(() => '?').join(',')})`,
+                    taskIds
+                )
+            ])
+            : [[], [], [], []];
         return res.json(tasks.map((task) => ({
             ...task,
             workflow_status: normalizeTaskWorkflowStatus(task.workflow_status) || workflowTaskStatusFromLegacy(task.status),
             workflow_priority: normalizeTaskWorkflowPriority(task.workflow_priority) ||
-                (task.priority === 'Low' ? 'low' : task.priority === 'High' ? 'high' : 'medium')
+                (task.priority === 'Low' ? 'low' : task.priority === 'High' ? 'high' : 'medium'),
+            assignees: assignees.filter((assignee) => String(assignee.task_id) === String(task.id)).map((assignee) => assignee.guild_id),
+            subtasks: subtasks.filter((subtask) => String(subtask.task_id) === String(task.id)),
+            comment_count: comments.filter((comment) => String(comment.task_id) === String(task.id)).length,
+            attachment_count: attachments.filter((attachment) => String(attachment.task_id) === String(task.id)).length
         })));
     } catch (error) {
         console.error('Could not load assigned tasks:', error.message);
