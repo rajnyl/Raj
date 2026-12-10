@@ -296,7 +296,7 @@ async function initializeDatabase() {
             title TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
             priority TEXT NOT NULL CHECK (priority IN ('Low', 'Medium', 'High')),
-            points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
+            points_reward INTEGER NOT NULL DEFAULT 2 CHECK (points_reward = 2),
             progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
             status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
             workflow_status TEXT NOT NULL DEFAULT 'todo',
@@ -323,7 +323,11 @@ async function initializeDatabase() {
         await pgPool.query(`UPDATE public.event_tasks
             SET workflow_priority = CASE priority WHEN 'Low' THEN 'low' WHEN 'High' THEN 'high' ELSE 'medium' END
             WHERE workflow_priority = 'medium' AND priority IN ('Low', 'High')`);
-        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS points_reward INTEGER NOT NULL DEFAULT 1');
+        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS points_reward INTEGER NOT NULL DEFAULT 2');
+        await pgPool.query('UPDATE public.event_tasks SET points_reward = 2');
+        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS points_verified BOOLEAN NOT NULL DEFAULT FALSE');
+        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS verified_by TEXT');
+        await pgPool.query('ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ');
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS archived BOOLEAN NOT NULL DEFAULT FALSE");
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS updated_by TEXT NOT NULL DEFAULT ''");
         await pgPool.query("ALTER TABLE public.event_tasks ADD COLUMN IF NOT EXISTS progress_updated_by TEXT NOT NULL DEFAULT ''");
@@ -343,6 +347,14 @@ async function initializeDatabase() {
             PRIMARY KEY (task_id, guild_id)
         )`);
         await pgPool.query('ALTER TABLE public.event_task_submissions ADD COLUMN IF NOT EXISTS points_awarded INTEGER NOT NULL DEFAULT 1');
+        await pgPool.query(`UPDATE public.event_tasks task
+            SET points_verified = TRUE,
+                verified_by = COALESCE(verified_by, 'legacy-migration'),
+                verified_at = COALESCE(verified_at, CURRENT_TIMESTAMP)
+            WHERE EXISTS (
+                SELECT 1 FROM public.event_task_submissions submission
+                WHERE submission.task_id = task.id AND submission.points_awarded > 0
+            )`);
         await pgPool.query(`CREATE TABLE IF NOT EXISTS event_task_subtasks (
             id BIGSERIAL PRIMARY KEY,
             task_id BIGINT NOT NULL REFERENCES event_tasks(id) ON DELETE CASCADE,
@@ -703,7 +715,7 @@ async function initializeDatabase() {
             title TEXT NOT NULL,
             description TEXT NOT NULL DEFAULT '',
             priority TEXT NOT NULL CHECK (priority IN ('Low', 'Medium', 'High')),
-            points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
+            points_reward INTEGER NOT NULL DEFAULT 2 CHECK (points_reward = 2),
             progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
             status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
             workflow_status TEXT NOT NULL DEFAULT 'todo',
@@ -716,7 +728,11 @@ async function initializeDatabase() {
         )`);
         await ensureColumn('event_tasks', 'deadline', 'TEXT');
         await ensureColumn('event_tasks', 'status', "TEXT NOT NULL DEFAULT 'Not started'");
-        await ensureColumn('event_tasks', 'points_reward', 'INTEGER NOT NULL DEFAULT 1');
+        await ensureColumn('event_tasks', 'points_reward', 'INTEGER NOT NULL DEFAULT 2');
+        await dbRun('UPDATE event_tasks SET points_reward = 2');
+        await ensureColumn('event_tasks', 'points_verified', 'INTEGER NOT NULL DEFAULT 0');
+        await ensureColumn('event_tasks', 'verified_by', 'TEXT');
+        await ensureColumn('event_tasks', 'verified_at', 'TEXT');
         await ensureColumn('event_tasks', 'workflow_status', "TEXT NOT NULL DEFAULT 'todo'");
         await ensureColumn('event_tasks', 'workflow_priority', "TEXT NOT NULL DEFAULT 'medium'");
         const eventTaskColumns = await dbAll('PRAGMA table_info(event_tasks)');
@@ -732,7 +748,10 @@ async function initializeDatabase() {
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 priority TEXT NOT NULL CHECK (priority IN ('Low', 'Medium', 'High')),
-                points_reward INTEGER NOT NULL DEFAULT 1 CHECK (points_reward BETWEEN 1 AND 10000),
+                points_reward INTEGER NOT NULL DEFAULT 2 CHECK (points_reward = 2),
+                points_verified INTEGER NOT NULL DEFAULT 0,
+                verified_by TEXT,
+                verified_at TEXT,
                 progress INTEGER NOT NULL DEFAULT 0 CHECK (progress BETWEEN 0 AND 100),
                 status TEXT NOT NULL DEFAULT 'Not started' CHECK (status IN ('Not started', 'Open', 'Complete')),
                 workflow_status TEXT NOT NULL DEFAULT 'todo',
@@ -744,8 +763,8 @@ async function initializeDatabase() {
                 updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
                 )`);
                 await dbRun(`INSERT INTO event_tasks_updated
-                (id, event_id, committee, title, description, priority, points_reward, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at)
-                SELECT id, event_id, committee, title, description, priority, points_reward, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at
+                (id, event_id, committee, title, description, priority, points_reward, points_verified, verified_by, verified_at, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at)
+                SELECT id, event_id, committee, title, description, priority, points_reward, points_verified, verified_by, verified_at, progress, status, workflow_status, workflow_priority, link_url, deadline, created_by, created_at, updated_at
                     FROM event_tasks`);
                 await dbRun('DROP TABLE event_tasks');
                 await dbRun('ALTER TABLE event_tasks_updated RENAME TO event_tasks');
@@ -781,6 +800,14 @@ async function initializeDatabase() {
             PRIMARY KEY (task_id, guild_id)
         )`);
         await ensureColumn('event_task_submissions', 'points_awarded', 'INTEGER NOT NULL DEFAULT 1');
+        await dbRun(`UPDATE event_tasks
+            SET points_verified = 1,
+                verified_by = COALESCE(verified_by, 'legacy-migration'),
+                verified_at = COALESCE(verified_at, CURRENT_TIMESTAMP)
+            WHERE EXISTS (
+                SELECT 1 FROM event_task_submissions submission
+                WHERE submission.task_id = event_tasks.id AND submission.points_awarded > 0
+            )`);
         await dbRun(`CREATE TABLE IF NOT EXISTS event_task_subtasks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             task_id INTEGER NOT NULL REFERENCES event_tasks(id) ON DELETE CASCADE,
@@ -1456,7 +1483,8 @@ app.get('/api/profile/tasks', requireAuthenticatedAccount, async (req, res) => {
     try {
         const tasks = await dbAll(
             `SELECT t.id, t.event_id, e.name AS event_name, t.workspace_id, w.name AS workspace_name,
-                t.committee, t.title, t.description, t.priority, t.workflow_priority, t.points_reward, t.progress, t.status, t.workflow_status,
+                t.committee, t.title, t.description, t.priority, t.workflow_priority, t.points_reward,
+                t.points_verified, t.verified_by, t.verified_at, t.progress, t.status, t.workflow_status,
                 t.deadline, t.link_url, t.created_by, t.created_at,
                 s.submitted_at IS NOT NULL AS submitted, s.points_awarded
              FROM event_tasks t
@@ -1527,18 +1555,16 @@ app.post('/api/profile/tasks/:id/submission', requireAuthenticatedAccount, async
 
             if (current) {
                 await dbRun(
-                    'UPDATE event_task_submissions SET submitted_at = ?, points_awarded = ? WHERE task_id = ? AND UPPER(guild_id) = UPPER(?)',
-                    [submitted ? new Date().toISOString() : null, submitted ? Number(task.points_reward) : 0, taskId, req.staff.custom_id]
+                    'UPDATE event_task_submissions SET submitted_at = ?, points_awarded = 0 WHERE task_id = ? AND UPPER(guild_id) = UPPER(?)',
+                    [submitted ? new Date().toISOString() : null, taskId, req.staff.custom_id]
                 );
             } else {
                 await dbRun(
-                    'INSERT INTO event_task_submissions (task_id, guild_id, submitted_at, points_awarded) VALUES (?, ?, ?, ?)',
-                    [taskId, req.staff.custom_id, new Date().toISOString(), Number(task.points_reward)]
+                    'INSERT INTO event_task_submissions (task_id, guild_id, submitted_at, points_awarded) VALUES (?, ?, ?, 0)',
+                    [taskId, req.staff.custom_id, new Date().toISOString()]
                 );
             }
-            const pointsDelta = submitted ? Number(task.points_reward) : -Number(current.points_awarded || 0);
-            await dbRun('UPDATE members SET points = points + ? WHERE nfc_uid = ?', [pointsDelta, req.staff.nfc_uid]);
-            return { submitted, points: Number(member.points) + pointsDelta, points_delta: pointsDelta };
+            return { submitted, points: Number(member.points), points_delta: 0, pending_verification: submitted };
         });
         return res.json({ success: true, ...result });
     } catch (error) {
@@ -3234,6 +3260,7 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
         const tasks = await dbAll(
             `SELECT t.id, t.event_id, e.name AS event_name, t.workspace_id, w.name AS workspace_name,
                 t.committee, t.title, t.description, t.priority, t.workflow_priority, t.points_reward,
+                t.points_verified, t.verified_by, t.verified_at,
                 t.progress, t.status, t.workflow_status, t.deadline, t.link_url, t.created_by, t.created_at, t.updated_at,
                 t.updated_by, t.archived, t.progress_updated_by, t.progress_updated_at
              FROM event_tasks t LEFT JOIN events e ON e.id = t.event_id
@@ -3290,7 +3317,7 @@ app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req
     const description = typeof req.body?.description === 'string' ? req.body.description.trim() : '';
     const workflowPriority = normalizeTaskWorkflowPriority(req.body?.workflow_priority ?? req.body?.priority);
     const priority = workflowPriority ? legacyTaskPriority(workflowPriority) : null;
-    const pointsReward = req.body?.points_reward ?? 1;
+    const pointsReward = 2;
     const requestedStatus = req.body?.workflow_status ?? req.body?.status ??
         (Number(req.body?.progress) >= 100 ? 'Complete' : Number(req.body?.progress) > 0 ? 'Open' : 'Not started');
     const workflowStatus = normalizeTaskWorkflowStatus(requestedStatus);
@@ -3300,7 +3327,6 @@ app.post('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req
     const deadline = typeof req.body?.deadline === 'string' && req.body.deadline ? req.body.deadline : null;
     if ((eventId !== null && (!Number.isInteger(eventId) || eventId < 1)) ||
         (workspaceId !== null && (!Number.isInteger(workspaceId) || workspaceId < 1)) ||
-        !Number.isSafeInteger(pointsReward) || pointsReward < 1 || pointsReward > 10000 ||
         requestedCommittee.length > 100 ||
         !title || title.length > 160 || description.length > 5000 ||
         !workflowPriority || !workflowStatus ||
@@ -3466,11 +3492,8 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         if (typeof body.description !== 'string' || body.description.length > 5000) return res.status(400).json({ error: 'Task details must be at most 5,000 characters.' });
         set('description', body.description.trim());
     }
-    if (Object.hasOwn(body, 'points_reward')) {
-        if (!Number.isSafeInteger(body.points_reward) || body.points_reward < 1 || body.points_reward > 10000) {
-            return res.status(400).json({ error: 'Quest rewards must be a whole number between 1 and 10,000 points.' });
-        }
-        set('points_reward', body.points_reward);
+    if (Object.hasOwn(body, 'points_reward') && body.points_reward !== 2) {
+        return res.status(400).json({ error: 'Every task is fixed at 2 guild points.' });
     }
     if (Object.hasOwn(body, 'priority') || Object.hasOwn(body, 'workflow_priority')) {
         const workflowPriority = normalizeTaskWorkflowPriority(
@@ -3579,6 +3602,76 @@ app.patch('/api/tasks/:id', requireStaff, requireRoles(...taskStaffRoles), async
         if (error.status === 404) return res.status(404).json({ error: error.message });
         console.error('Could not update event task:', error.message);
         return res.status(500).json({ error: 'Could not update event task.' });
+    }
+});
+
+app.post('/api/tasks/:id/verify', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
+    const taskId = Number(req.params.id);
+    if (!Number.isInteger(taskId) || taskId < 1) return res.status(400).json({ error: 'Provide a valid task ID.' });
+
+    try {
+        const result = await withWriteTransaction(async () => {
+            const task = await dbGet(
+                `SELECT id, title, workflow_status, points_verified FROM event_tasks WHERE id = ?${usesPostgres ? ' FOR UPDATE' : ''}`,
+                [taskId]
+            );
+            if (!task) {
+                const error = new Error('Task not found.');
+                error.status = 404;
+                throw error;
+            }
+            if (normalizeTaskWorkflowStatus(task.workflow_status) !== 'done') {
+                const error = new Error('Only completed tasks can be verified.');
+                error.status = 409;
+                throw error;
+            }
+            if (task.points_verified === true || Number(task.points_verified) === 1) {
+                return { already_verified: true, awarded: 0 };
+            }
+
+            const assignees = await dbAll(
+                `SELECT m.nfc_uid, m.custom_id, m.points
+                 FROM event_task_assignees a
+                 JOIN members m ON UPPER(m.custom_id) = UPPER(a.guild_id)
+                 WHERE a.task_id = ?`,
+                [taskId]
+            );
+            for (const assignee of assignees) {
+                await dbRun('UPDATE members SET points = points + 2 WHERE nfc_uid = ?', [assignee.nfc_uid]);
+                const submission = await dbGet(
+                    'SELECT task_id FROM event_task_submissions WHERE task_id = ? AND UPPER(guild_id) = UPPER(?)',
+                    [taskId, assignee.custom_id]
+                );
+                if (submission) {
+                    await dbRun(
+                        'UPDATE event_task_submissions SET points_awarded = 2 WHERE task_id = ? AND UPPER(guild_id) = UPPER(?)',
+                        [taskId, assignee.custom_id]
+                    );
+                } else {
+                    await dbRun(
+                        'INSERT INTO event_task_submissions (task_id, guild_id, submitted_at, points_awarded) VALUES (?, ?, ?, 2)',
+                        [taskId, assignee.custom_id, new Date().toISOString()]
+                    );
+                }
+            }
+            await dbRun(
+                'UPDATE event_tasks SET points_verified = ?, verified_by = ?, verified_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+                [true, req.staff.custom_id, taskId]
+            );
+            await dbRun(
+                `INSERT INTO event_task_audit_logs
+                    (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
+                 VALUES (?, ?, 'resolved', ?, ?, ?, ?, ?)`,
+                [taskId, task.title, req.staff.custom_id, req.staff.name, req.staff.role,
+                    'Verified task completion and awarded 2 guild points.', JSON.stringify([{ field: 'points_verified', before: false, after: true }])]
+            );
+            return { already_verified: false, awarded: assignees.length * 2 };
+        });
+        return res.json({ success: true, ...result });
+    } catch (error) {
+        if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
+        console.error('Could not verify event task:', error.message);
+        return res.status(500).json({ error: 'Could not verify this task.' });
     }
 });
 
@@ -3731,7 +3824,7 @@ app.get('/api/tasks/:taskId/attachments/:attachmentId', requireStaff, requireRol
     }
 });
 
-app.post('/api/events', requireStaff, async (req, res) => {
+app.post('/api/events', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
     const { name, event_date, points } = req.body || {};
     const requestedWorkspaceId = req.body?.workspace_id ? Number(req.body.workspace_id) : null;
     if (typeof name !== 'string' || !name.trim() || typeof event_date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(event_date) || !Number.isInteger(Number(points)) || Number(points) < 1) {
@@ -3840,7 +3933,7 @@ app.post('/api/events/:id/close', requireStaff, requireRoles('executive', 'admin
     }
 });
 
-app.delete('/api/events/:id', requireStaff, async (req, res) => {
+app.delete('/api/events/:id', requireStaff, requireRoles('executive', 'admin'), async (req, res) => {
     const eventId = Number(req.params.id);
     if (!Number.isInteger(eventId) || eventId < 1) return res.status(400).json({ error: 'Invalid event ID.' });
 
