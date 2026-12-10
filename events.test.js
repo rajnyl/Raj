@@ -131,6 +131,8 @@ async function request(url, body, method = 'POST') {
 }
 
 test('public members can read the roster; attendance and staff actions require an authorized account', async () => {
+    let repositoryResourceId;
+    let reimbursementClaimId;
     const publicRoster = await request('/api/members', undefined, 'GET');
     assert.equal(publicRoster.status, 200);
     assert.equal(publicRoster.body[0].nfc_uid, undefined);
@@ -145,6 +147,7 @@ test('public members can read the roster; attendance and staff actions require a
         nfc_uid: '00000000'
     })).status, 401);
     assert.equal((await request('/api/points/adjustments', undefined, 'GET')).status, 401);
+    assert.equal((await request('/api/repository/resources', undefined, 'GET')).status, 401);
 
     const login = await request('/api/auth/login', {
         guild_id: 'test-exec',
@@ -331,7 +334,7 @@ test('public members can read the roster; attendance and staff actions require a
         title: 'Review the event run sheet',
         priority: 'urgent',
         workflow_status: 'review',
-        points_reward: 3
+        points_reward: 2
     });
     assert.equal(reviewTask.status, 201);
     const createdReviewTask = (await request('/api/tasks', undefined, 'GET')).body
@@ -341,6 +344,7 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(createdReviewTask.priority, 'High');
     assert.equal(createdReviewTask.workflow_priority, 'urgent');
     assert.equal(createdReviewTask.progress, 75);
+    assert.equal(createdReviewTask.points_reward, 2);
     assert.equal((await request(`/api/tasks/${reviewTask.body.id}`, {
         workflow_status: 'stuck',
         workflow_priority: 'medium',
@@ -498,14 +502,15 @@ test('public members can read the roster; attendance and staff actions require a
     const submissionUrl = `/api/profile/tasks/${task.body.id}/submission`;
     const submission = await request(submissionUrl, { submitted: true });
     assert.equal(submission.status, 200);
-    assert.equal(submission.body.points_delta, 1);
-    assert.equal(submission.body.points, 1);
+    assert.equal(submission.body.points_delta, 0);
+    assert.equal(submission.body.points, 0);
+    assert.equal(submission.body.pending_verification, true);
     const officerProfile = await request('/api/profile', undefined, 'GET');
-    assert.equal(officerProfile.body.earned_points, 1);
-    assert.ok(officerProfile.body.points_activity.some((item) => item.source === 'Quest completed' && Number(item.points_delta) === 1));
+    assert.equal(officerProfile.body.earned_points, 0);
+    assert.ok(!officerProfile.body.points_activity.some((item) => item.source === 'Quest completed'));
     const repeatedSubmission = await request(submissionUrl, { submitted: true });
     assert.equal(repeatedSubmission.body.points_delta, 0);
-    assert.equal((await request('/api/profile', undefined, 'GET')).body.profile.points, 1);
+    assert.equal((await request('/api/profile', undefined, 'GET')).body.profile.points, 0);
     const taskBeforeDescriptionEdit = (await request(taskListUrl, undefined, 'GET')).body[0];
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         description: 'Updated by an officer after progress was recorded.',
@@ -516,7 +521,7 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal(taskAfterDescriptionEdit.progress_updated_at, taskBeforeDescriptionEdit.progress_updated_at);
     assert.equal((await request(`/api/profile/tasks/${standaloneTask.body.id}/submission`, { submitted: true })).status, 403);
     const undoSubmission = await request(submissionUrl, { submitted: false });
-    assert.equal(undoSubmission.body.points_delta, -1);
+    assert.equal(undoSubmission.body.points_delta, 0);
     assert.equal(undoSubmission.body.points, 0);
     const repeatedUndo = await request(submissionUrl, { submitted: false });
     assert.equal(repeatedUndo.body.points_delta, 0);
@@ -552,6 +557,13 @@ test('public members can read the roster; attendance and staff actions require a
     assert.equal((await request(`/api/tasks/${standaloneTask.body.id}`, {
         reason: 'Remove the event-link test task.'
     }, 'DELETE')).status, 200);
+    const verification = await request(`/api/tasks/${task.body.id}/verify`, {});
+    assert.equal(verification.status, 200);
+    assert.equal(verification.body.awarded, 2);
+    const verifiedTask = (await request('/api/tasks', undefined, 'GET')).body
+        .find((item) => item.id === task.body.id);
+    assert.equal(verifiedTask.points_verified, 1);
+    assert.equal((await request(`/api/tasks/${task.body.id}/verify`, {})).body.already_verified, true);
     assert.equal((await request(`/api/tasks/${task.body.id}`, undefined, 'DELETE')).status, 400);
     assert.equal((await request(`/api/tasks/${task.body.id}`, {
         reason: 'This task was created in error and has been superseded.'
@@ -572,7 +584,8 @@ test('public members can read the roster; attendance and staff actions require a
     assert.ok(JSON.parse(eventLinkLog.changes_json).some((change) =>
         change.field === 'event_id' && change.before === null && change.after === event.body.id
     ));
-    const resolvedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) && entry.action === 'resolved');
+    const resolvedTaskLog = taskAudit.body.find((entry) => String(entry.task_id) === String(task.body.id) &&
+        entry.action === 'resolved' && entry.reason === 'The welcome area is ready and the task is complete.');
     assert.equal(resolvedTaskLog.actor_id, 'TEST-EXEC');
     assert.equal(resolvedTaskLog.reason, 'The welcome area is ready and the task is complete.');
     assert.ok(JSON.parse(resolvedTaskLog.changes_json).some((change) => change.field === 'status' && change.after === 'Complete'));
@@ -651,7 +664,7 @@ test('public members can read the roster; attendance and staff actions require a
         workspace_id: workspace.body.id,
         title: 'Welcome quest',
         priority: 'Medium',
-        points_reward: 3,
+        points_reward: 2,
         assignees: ['TEST-001']
     });
     assert.equal(memberQuest.status, 201);
@@ -666,14 +679,14 @@ test('public members can read the roster; attendance and staff actions require a
     })).status, 200);
     const memberQuests = await request('/api/profile/tasks', undefined, 'GET');
     assert.equal(memberQuests.status, 200);
-    assert.ok(memberQuests.body.some((item) => item.id === memberQuest.body.id && item.points_reward === 3));
+    assert.ok(memberQuests.body.some((item) => item.id === memberQuest.body.id && item.points_reward === 2));
     const memberSubmission = await request(`/api/profile/tasks/${memberQuest.body.id}/submission`, { submitted: true });
     assert.equal(memberSubmission.status, 200);
-    assert.equal(memberSubmission.body.points_delta, 3);
-    assert.equal(memberSubmission.body.points, 8);
-    assert.equal((await request('/api/profile', undefined, 'GET')).body.profile.points, 8);
+    assert.equal(memberSubmission.body.points_delta, 0);
+    assert.equal(memberSubmission.body.points, 5);
+    assert.equal((await request('/api/profile', undefined, 'GET')).body.profile.points, 5);
     const memberUndo = await request(`/api/profile/tasks/${memberQuest.body.id}/submission`, { submitted: false });
-    assert.equal(memberUndo.body.points_delta, -3);
+    assert.equal(memberUndo.body.points_delta, 0);
     assert.equal(memberUndo.body.points, 5);
     await request('/api/auth/logout', {});
     assert.equal((await request('/api/auth/login', {
@@ -794,6 +807,48 @@ test('public members can read the roster; attendance and staff actions require a
         password: 'test-officer-password'
     });
     assert.equal(officerLogin.status, 200);
+    assert.equal((await request('/api/events', {
+        name: 'Officer-created event',
+        event_date: '2026-10-10',
+        points: 10
+    })).status, 403);
+    assert.equal((await request(`/api/events/${event.body.id}`, undefined, 'DELETE')).status, 403);
+    assert.equal((await request('/api/points/adjustments', undefined, 'GET')).status, 403);
+    assert.equal((await request('/api/points/adjust', {
+        guild_id: 'TEST-001',
+        amount: 1,
+        direction: 'add',
+        reason: 'Officers cannot adjust points.'
+    })).status, 403);
+    const repositoryResource = await request('/api/repository/resources', {
+        title: 'Officer proposal template',
+        description: 'Master proposal template',
+        category: 'Proposals & Letters',
+        source_url: 'https://docs.google.com/document/d/test-resource-id/edit'
+    });
+    assert.equal(repositoryResource.status, 201);
+    repositoryResourceId = repositoryResource.body.id;
+    assert.equal(repositoryResource.body.resource_type, 'doc');
+    assert.equal(repositoryResource.body.preview_url, 'https://docs.google.com/document/d/test-resource-id/preview');
+    assert.equal((await request(`/api/repository/resources/${repositoryResourceId}`, {
+        title: 'Updated officer proposal template',
+        description: 'Updated master template',
+        category: 'Proposals & Letters',
+        source_url: 'https://docs.google.com/document/d/test-resource-id/edit'
+    }, 'PATCH')).status, 200);
+    const reimbursementClaim = await request('/api/repository/reimbursements', {
+        purpose: 'Tournament printing',
+        expense_category: 'Printing & Supplies',
+        amount: 1250.50,
+        account_details: 'GCash 0917-000-0000',
+        receipt_url: 'https://drive.google.com/drive/folders/test-receipt-folder'
+    });
+    assert.equal(reimbursementClaim.status, 201);
+    reimbursementClaimId = reimbursementClaim.body.id;
+    assert.equal(reimbursementClaim.body.amount_cents, 125050);
+    assert.equal((await request(`/api/repository/reimbursements/${reimbursementClaimId}/status`, {
+        status: 'approved'
+    }, 'PATCH')).status, 403);
     const officerRoster = await request('/api/members', undefined, 'GET');
     assert.equal(officerRoster.body.find((item) => item.custom_id === 'TEST-001').nfc_uid, undefined);
     assert.equal((await request('/api/members/TEST-003', {
@@ -819,6 +874,11 @@ test('public members can read the roster; attendance and staff actions require a
         guild_id: 'TEST-EXEC',
         password: 'test-executive-password'
     });
+    assert.equal((await request(`/api/repository/reimbursements/${reimbursementClaimId}/status`, {
+        status: 'approved'
+    }, 'PATCH')).status, 200);
+    assert.equal((await request('/api/repository/resources', undefined, 'GET')).body
+        .find((resource) => resource.id === repositoryResourceId).title, 'Updated officer proposal template');
     assert.equal((await request(`/api/events/${event.body.id}/close`, { actor_role: 'officer' })).status, 200);
     assert.equal((await request('/api/attendance', {
         nfc_uid: '01020304',
