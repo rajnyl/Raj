@@ -499,6 +499,10 @@ test('public members can read the roster; attendance and staff actions require a
     }, 'PATCH')).status, 403);
     const officerTasks = await request('/api/profile/tasks', undefined, 'GET');
     assert.ok(officerTasks.body.some((item) => item.id === task.body.id && item.submitted === 0));
+    const profileTask = officerTasks.body.find((item) => item.id === task.body.id);
+    assert.deepEqual(profileTask.assignees, ['TEST-002']);
+    assert.equal(profileTask.comment_count, 0);
+    assert.equal(profileTask.attachment_count, 0);
     const submissionUrl = `/api/profile/tasks/${task.body.id}/submission`;
     const submission = await request(submissionUrl, { submitted: true });
     assert.equal(submission.status, 200);
