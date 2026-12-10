@@ -1251,6 +1251,7 @@ td strong { font-size: 12px; }
         .profile-stats,
         .pos-analytics-stats {
             grid-template-columns: minmax(0, 1fr);
+        }
     }
 
     @media (max-width: 430px) {
