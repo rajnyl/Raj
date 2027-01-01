@@ -8,9 +8,9 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="/styles.css?v=20270101-assignee-live-search">
+    <link rel="stylesheet" href="/styles.css?v=20270101-task-review">
     <script src="/offline-store.js?v=20261210-repository-cache-fix" defer></script>
-    <script src="/app.js?v=20270101-assignee-live-search" defer></script>
+    <script src="/app.js?v=20270101-task-review" defer></script>
 </head>
 <body>
     <div class="login-overlay hidden" id="login-overlay">
@@ -69,7 +69,7 @@
                     <img class="topbar-logo" src="/images/ncgg-logo.jpg" alt="NCGG logo">
                     <div><p class="eyebrow">NU CEBU GAMING GUILD</p><h1 id="page-title">Guild overview</h1></div>
                 </div>
-                <div class="topbar-actions"><button id="global-search-open" class="global-search-trigger" type="button"><span aria-hidden="true">⌕</span><span>Search anything…</span><kbd>Ctrl K</kbd></button><div class="topbar-badge"><span class="status-dot"></span><span id="database-status">Connecting…</span></div></div>
+                <div class="topbar-actions"><button id="global-search-open" class="global-search-trigger" type="button"><span aria-hidden="true">⌕</span><span>Search anything…</span><kbd>Ctrl K</kbd></button><div class="task-notification-wrap hidden" id="task-notification-wrap"><button id="task-notification-bell" class="task-notification-bell" type="button" aria-label="Task review notifications">♢<span id="task-notification-count" class="task-notification-count hidden">0</span></button><div id="task-notification-dropdown" class="task-notification-dropdown hidden"></div></div><div class="topbar-badge"><span class="status-dot"></span><span id="database-status">Connecting…</span></div></div>
             </header>
 
             <div class="content-area">
@@ -739,3 +739,4 @@
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
 </body>
 </html>
+
