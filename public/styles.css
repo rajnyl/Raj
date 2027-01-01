@@ -2743,6 +2743,80 @@ dialog .field { font-size: 15px; }
 .task-assignee-popover-actions [data-assignee-done] { color: #fff; background: #252b36; }
 .task-inspector-footer { z-index: 20; }
 
+.task-notification-wrap { position: relative; }
+.task-notification-bell {
+    position: relative;
+    width: 38px;
+    height: 38px;
+    border: 1px solid #e5e7eb;
+    border-radius: 10px;
+    color: #252b36;
+    background: #fff;
+    font-size: 20px;
+}
+.task-notification-count {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border: 2px solid #fff;
+    border-radius: 999px;
+    color: #fff;
+    background: #c81e1e;
+    font-size: 10px;
+    font-weight: 800;
+    line-height: 14px;
+}
+.task-notification-dropdown {
+    position: absolute;
+    z-index: 1200;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(360px, calc(100vw - 24px));
+    max-height: 380px;
+    overflow-y: auto;
+    border: 1px solid #e5e7eb;
+    border-radius: 12px;
+    background: #fff;
+    box-shadow: 0 18px 45px #18140b2e;
+}
+.task-notification-item {
+    display: grid;
+    width: 100%;
+    gap: 5px;
+    padding: 12px 14px;
+    border: 0;
+    border-bottom: 1px solid #eceef2;
+    color: #252b36;
+    background: #fff;
+    text-align: left;
+}
+.task-notification-item:hover { background: #f7f8fa; }
+.task-notification-item.unread { border-left: 3px solid #c81e1e; }
+.task-notification-item strong { font-size: 13px; }
+.task-notification-item span,
+.task-notification-empty { color: #77736d; font-size: 12px; line-height: 1.45; }
+.task-notification-empty { margin: 0; padding: 20px; text-align: center; }
+.task-submission-work { display: grid; gap: 10px; }
+.task-submission-upload {
+    display: grid;
+    min-height: 90px;
+    place-items: center;
+    align-content: center;
+    gap: 4px;
+    padding: 14px;
+    border: 1px dashed #bfc3ca;
+    border-radius: 10px;
+    color: #252b36;
+    background: #fafafa;
+    text-align: center;
+}
+.task-submission-upload span { color: #77736d; font-size: 12px; }
+.task-submission-upload input { width: 100%; max-width: 360px; }
+.task-review-warning { margin: 0; color: #a32a24; font-size: 12px; }
+
 @media (max-width: 1000px) {
     .pos-report-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .pos-report-grid { grid-template-columns: 1fr; }
