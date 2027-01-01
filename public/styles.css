@@ -2640,6 +2640,41 @@ dialog .field { font-size: 15px; }
     color: #171717;
     background: #fff;
 }
+.task-assignee-search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    border-bottom: 1px solid #e5e7eb;
+    background: #fff;
+}
+.task-assignee-search-wrap .task-assignee-popover-search {
+    width: 100%;
+    margin: 8px 12px;
+    padding-left: 36px;
+    padding-right: 34px;
+}
+.task-assignee-search-icon {
+    position: absolute;
+    z-index: 3;
+    left: 22px;
+    color: #8b9098;
+    font-size: 16px;
+    pointer-events: none;
+}
+.task-assignee-search-clear {
+    position: absolute;
+    z-index: 3;
+    right: 19px;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    color: #77736d;
+    background: #f1f2f4;
+    cursor: pointer;
+}
+.task-assignee-search-clear[hidden] { display: none; }
 .task-assignee-popover-search:focus {
     border-color: #8f98a4;
     outline: 3px solid #252b3617;
@@ -2658,8 +2693,9 @@ dialog .field { font-size: 15px; }
 .task-assignee-option {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     min-height: 48px;
+    width: 100%;
     padding: 8px 12px;
     border-bottom: 1px solid #f0efec;
     color: var(--text-main);
@@ -2673,6 +2709,7 @@ dialog .field { font-size: 15px; }
     height: 16px;
     min-height: 16px;
     flex: 0 0 auto;
+    margin: 0;
     accent-color: #252b36;
 }
 .task-assignee-option .task-person-avatar {
@@ -2682,9 +2719,16 @@ dialog .field { font-size: 15px; }
     margin: 0;
     font-size: 11px;
 }
-.task-assignee-option-text { display: grid; min-width: 0; gap: 2px; }
+.task-assignee-option-text {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+}
 .task-assignee-option-text strong { overflow: hidden; color: #171717; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .task-assignee-option-text small { color: #77736d; font-size: 12px; }
+.task-assignee-empty { margin: 0; padding: 24px 12px; color: #77736d; font-size: 13px; text-align: center; }
 .task-assignee-popover-actions {
     display: flex;
     align-items: center;
