@@ -107,6 +107,7 @@ let pendingTaskStatusChange = null;
 let taskFilterMine = false;
 let taskFilterOverdue = false;
 let taskInspectorTaskId = null;
+let taskInspectorDirty = false;
 let activityCalendarDate = getGuildCalendarStart();
 let activityCalendarSelectedDate = getGuildDateString();
 let activityCalendarView = 'month';
@@ -873,9 +874,6 @@ async function loadEventTasks() {
         archiveButton.textContent = archivedTasksView ? 'View active tasks' : 'View archived';
         archiveButton.setAttribute('aria-pressed', String(archivedTasksView));
         renderEventTasks();
-        if (document.getElementById('task-inspector-drawer').open && taskInspectorTaskId !== null) {
-            renderTaskInspector();
-        }
         void loadTaskAuditLog();
     } catch (error) {
         container.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
@@ -1471,7 +1469,6 @@ function renderTaskEventTasks() {
         container.innerHTML = '';
     }
     renderTaskCalendar(visibleTasks);
-    if (document.getElementById('task-inspector-drawer').open && taskInspectorTaskId !== null) renderTaskInspector();
 }
 
 function renderEventTasks() {
@@ -1482,6 +1479,7 @@ function openTaskInspector(taskId) {
     if (taskId === null || taskId === undefined) {
         taskInspectorCreateMode = true;
         taskInspectorTaskId = null;
+        taskInspectorDirty = false;
         renderTaskInspector();
         const drawer = document.getElementById('task-inspector-drawer');
         if (!drawer.open) drawer.showModal();
@@ -1492,6 +1490,7 @@ function openTaskInspector(taskId) {
     if (!task) return;
     taskInspectorCreateMode = false;
     taskInspectorTaskId = Number(task.id);
+    taskInspectorDirty = false;
     renderTaskInspector();
     const drawer = document.getElementById('task-inspector-drawer');
     if (!drawer.open) drawer.showModal();
@@ -1517,7 +1516,11 @@ function renderTaskAssigneePicker(selectedIds = []) {
     const selected = new Set(selectedIds);
     const options = membersByName.map((member) => {
         const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
-        return `<label class="task-assignee-option"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${selected.has(member.custom_id) ? ' checked' : ''}><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)} · ${escapeHtml(member.role || 'Member')}</span></label>`;
+        return `<label class="task-assignee-option${selected.has(member.custom_id) ? ' selected' : ''}">
+            <input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${selected.has(member.custom_id) ? ' checked' : ''}>
+            <span class="task-person-avatar">${escapeHtml(initials)}</span>
+            <span class="task-assignee-option-text"><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role || 'Member')}</small></span>
+        </label>`;
     }).join('');
     return `<fieldset class="task-assignee-picker" data-task-assignee-picker>
         <legend>ASSIGNED MEMBERS</legend>
@@ -4901,6 +4904,7 @@ document.getElementById('task-inspector-content').addEventListener('click', (eve
         const picker = clear.closest('[data-task-assignee-picker]');
         picker.querySelectorAll('input[name="assignees"]').forEach((input) => { input.checked = false; });
         syncTaskAssigneePicker(picker);
+        taskInspectorDirty = true;
         return;
     }
     const done = event.target.closest('[data-assignee-done]');
@@ -4911,6 +4915,7 @@ document.getElementById('task-inspector-content').addEventListener('click', (eve
     }
 });
 document.getElementById('task-inspector-content').addEventListener('input', (event) => {
+    taskInspectorDirty = true;
     const picker = event.target.closest('[data-task-assignee-picker]');
     if (!picker) return;
     if (event.target.matches('.task-assignee-popover-search')) {
@@ -4918,7 +4923,11 @@ document.getElementById('task-inspector-content').addEventListener('input', (eve
         picker.querySelectorAll('.task-assignee-option').forEach((option) => {
             option.hidden = !option.textContent.toLowerCase().includes(query);
         });
+        taskInspectorContent.addEventListener('change', (event) => {
+            if (event.target.closest('#task-inspector-edit-form')) taskInspectorDirty = true;
+        });
     } else if (event.target.matches('input[name="assignees"]')) {
+        event.target.closest('.task-assignee-option')?.classList.toggle('selected', event.target.checked);
         syncTaskAssigneePicker(picker);
     }
 });
@@ -5311,6 +5320,7 @@ taskInspectorContent.addEventListener('click', (event) => {
         return;
     }
     if (!event.target.closest('[data-inspector-close]')) return;
+    taskInspectorDirty = false;
     taskInspectorTaskId = null;
     taskInspectorCreateMode = false;
     taskInspectorDrawer.close();
@@ -5318,11 +5328,14 @@ taskInspectorContent.addEventListener('click', (event) => {
 taskInspectorDrawer.addEventListener('cancel', () => {
     taskInspectorTaskId = null;
     taskInspectorCreateMode = false;
+    taskInspectorDirty = false;
 });
 taskInspectorDrawer.addEventListener('click', (event) => {
     if (event.target === event.currentTarget) {
+        taskInspectorDirty = false;
         taskInspectorTaskId = null;
         taskInspectorCreateMode = false;
+        taskInspectorDirty = false;
         taskInspectorDrawer.close();
     }
 });
@@ -5390,6 +5403,7 @@ taskInspectorContent.addEventListener('submit', async (event) => {
                 await api(`/api/tasks/${taskInspectorTaskId}`, { method: 'PATCH', body: JSON.stringify({ ...payload, reason }) });
                 showToast('Item changes saved.');
             }
+            taskInspectorDirty = false;
             taskInspectorTaskId = null;
             taskInspectorCreateMode = false;
             taskInspectorDrawer.close();
