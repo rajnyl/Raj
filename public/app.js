@@ -1516,7 +1516,7 @@ function renderTaskAssigneePicker(selectedIds = []) {
     const selected = new Set(selectedIds);
     const options = membersByName.map((member) => {
         const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
-        return `<label class="task-assignee-option${selected.has(member.custom_id) ? ' selected' : ''}">
+        return `<label class="task-assignee-option${selected.has(member.custom_id) ? ' selected' : ''}" data-assignee-name="${escapeHtml(member.name.toLocaleLowerCase())}" data-assignee-role="${escapeHtml(member.role || 'Member').toLocaleLowerCase()}">
             <input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${selected.has(member.custom_id) ? ' checked' : ''}>
             <span class="task-person-avatar">${escapeHtml(initials)}</span>
             <span class="task-assignee-option-text"><strong>${escapeHtml(member.name)}</strong><small>${escapeHtml(member.role || 'Member')}</small></span>
@@ -1529,8 +1529,12 @@ function renderTaskAssigneePicker(selectedIds = []) {
             <span class="task-assignee-selected-count">${selected.size} selected</span>
         </button>
         <div class="task-assignee-popover" hidden>
-            <input class="field task-assignee-popover-search" type="search" placeholder="Search name or role…" aria-label="Search assignees">
-            <div class="task-assignee-options">${options || '<p class="muted">No members available</p>'}</div>
+            <div class="task-assignee-search-wrap">
+                <span class="task-assignee-search-icon" aria-hidden="true">⌕</span>
+                <input class="field task-assignee-popover-search" type="search" placeholder="Search name or role…" aria-label="Search assignees">
+                <button class="task-assignee-search-clear" type="button" aria-label="Clear assignee search" hidden>×</button>
+            </div>
+            <div class="task-assignee-options">${options || '<p class="task-assignee-empty">No matching assignees found</p>'}</div>
             <div class="task-assignee-popover-actions"><button class="button button-quiet" type="button" data-assignee-clear>Clear</button><button class="button button-secondary" type="button" data-assignee-done>Done</button></div>
         </div>
     </fieldset>`;
@@ -4920,16 +4924,53 @@ document.getElementById('task-inspector-content').addEventListener('input', (eve
     if (!picker) return;
     if (event.target.matches('.task-assignee-popover-search')) {
         const query = event.target.value.trim().toLowerCase();
-        picker.querySelectorAll('.task-assignee-option').forEach((option) => {
-            option.hidden = !option.textContent.toLowerCase().includes(query);
+        const clearButton = picker.querySelector('.task-assignee-search-clear');
+        clearButton.hidden = !query;
+        const options = [...picker.querySelectorAll('.task-assignee-option')];
+        let matches = 0;
+        options.forEach((option) => {
+            const visible = !query || option.dataset.assigneeName.includes(query) || option.dataset.assigneeRole.includes(query);
+            option.hidden = !visible;
+            if (visible) matches++;
         });
-        taskInspectorContent.addEventListener('change', (event) => {
-            if (event.target.closest('#task-inspector-edit-form')) taskInspectorDirty = true;
-        });
+        let empty = picker.querySelector('.task-assignee-empty');
+        if (!matches) {
+            if (!empty) {
+                empty = document.createElement('p');
+                empty.className = 'task-assignee-empty';
+                empty.textContent = 'No matching assignees found';
+                picker.querySelector('.task-assignee-options').appendChild(empty);
+            }
+            empty.hidden = false;
+        } else if (empty) {
+            empty.hidden = true;
+        }
     } else if (event.target.matches('input[name="assignees"]')) {
         event.target.closest('.task-assignee-option')?.classList.toggle('selected', event.target.checked);
         syncTaskAssigneePicker(picker);
     }
+});
+taskInspectorContent.addEventListener('change', (event) => {
+    if (event.target.closest('#task-inspector-edit-form')) taskInspectorDirty = true;
+});
+document.getElementById('task-inspector-content').addEventListener('click', (event) => {
+    const clearSearch = event.target.closest('.task-assignee-search-clear');
+    if (!clearSearch) return;
+    const picker = clearSearch.closest('[data-task-assignee-picker]');
+    const search = picker.querySelector('.task-assignee-popover-search');
+    search.value = '';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    search.focus();
+});
+document.getElementById('task-inspector-content').addEventListener('keydown', (event) => {
+    if (!event.target.matches('.task-assignee-popover-search') || event.key !== 'Enter') return;
+    const picker = event.target.closest('[data-task-assignee-picker]');
+    const firstMatch = [...picker.querySelectorAll('.task-assignee-option')].find((option) => !option.hidden);
+    if (!firstMatch) return;
+    event.preventDefault();
+    const checkbox = firstMatch.querySelector('input[type="checkbox"]');
+    checkbox.checked = !checkbox.checked;
+    checkbox.dispatchEvent(new Event('input', { bubbles: true }));
 });
 document.addEventListener('click', (event) => {
     if (event.target.closest('[data-task-assignee-picker]')) return;
