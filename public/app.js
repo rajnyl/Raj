@@ -1,4 +1,6 @@
 const loginOverlay = document.getElementById('login-overlay');
+const taskInspectorDrawer = document.getElementById('task-inspector-drawer');
+const taskInspectorContent = document.getElementById('task-inspector-content');
 document.querySelectorAll('.table-wrap').forEach((wrapper) => wrapper.classList.add('table-responsive-wrapper'));
 const nfcForm = document.getElementById('nfc-form');
 const nfcInput = document.getElementById('nfc-input');
@@ -5396,8 +5398,6 @@ eventTaskList.addEventListener('submit', async (event) => {
     }
 });
 
-const taskInspectorDrawer = document.getElementById('task-inspector-drawer');
-const taskInspectorContent = document.getElementById('task-inspector-content');
 taskInspectorContent.addEventListener('click', (event) => {
     const approveReview = event.target.closest('[data-approve-review]');
     if (approveReview) {
