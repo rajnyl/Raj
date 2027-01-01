@@ -487,6 +487,10 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS cost_price_cents INTEGER NOT NULL DEFAULT 0');
         await pgPool.query('ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE');
         await pgPool.query('ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS low_stock_threshold INTEGER NOT NULL DEFAULT 5');
+        await pgPool.query("ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS sku TEXT NOT NULL DEFAULT ''");
+        await pgPool.query('ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS has_variants BOOLEAN NOT NULL DEFAULT TRUE');
+        await pgPool.query("ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS addons_json TEXT NOT NULL DEFAULT '[]'");
+        await pgPool.query("ALTER TABLE public.merch_items ADD COLUMN IF NOT EXISTS bundle_components_json TEXT NOT NULL DEFAULT '[]'");
         await pgPool.query(`CREATE TABLE IF NOT EXISTS merch_item_variants (
             id BIGSERIAL PRIMARY KEY,
             item_id BIGINT NOT NULL REFERENCES merch_items(id) ON DELETE CASCADE,
@@ -494,6 +498,13 @@ async function initializeDatabase() {
             inventory INTEGER NOT NULL DEFAULT 0 CHECK (inventory >= 0),
             UNIQUE (item_id, variant)
         )`);
+        await pgPool.query('ALTER TABLE public.merch_item_variants ADD COLUMN IF NOT EXISTS variant_id TEXT');
+        await pgPool.query('ALTER TABLE public.merch_item_variants ADD COLUMN IF NOT EXISTS sku TEXT NOT NULL DEFAULT \'\'');
+        await pgPool.query('ALTER TABLE public.merch_item_variants ADD COLUMN IF NOT EXISTS label TEXT');
+        await pgPool.query('ALTER TABLE public.merch_item_variants ADD COLUMN IF NOT EXISTS price_override_cents INTEGER');
+        await pgPool.query('UPDATE public.merch_item_variants SET label = variant WHERE label IS NULL');
+        await pgPool.query("UPDATE public.merch_item_variants SET variant_id = 'v-' || id WHERE variant_id IS NULL");
+        await pgPool.query('CREATE UNIQUE INDEX IF NOT EXISTS idx_merch_variant_ids ON public.merch_item_variants(variant_id)');
         await pgPool.query(`INSERT INTO merch_item_variants (item_id, variant, inventory)
             SELECT id, 'Standard', inventory FROM merch_items
             ON CONFLICT (item_id, variant) DO NOTHING`);
@@ -536,6 +547,9 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.merch_orders ADD COLUMN IF NOT EXISTS refund_reference_number TEXT');
         await pgPool.query('UPDATE public.merch_orders SET payment_channel = payment_method WHERE payment_channel IS NULL');
         await pgPool.query('ALTER TABLE public.merch_orders ADD COLUMN IF NOT EXISTS points_awarded INTEGER NOT NULL DEFAULT 0');
+        await pgPool.query("ALTER TABLE public.merch_orders ADD COLUMN IF NOT EXISTS discount_reason TEXT NOT NULL DEFAULT 'Custom'");
+        await pgPool.query('ALTER TABLE public.merch_orders ADD COLUMN IF NOT EXISTS change_cents INTEGER NOT NULL DEFAULT 0');
+        await pgPool.query("ALTER TABLE public.merch_orders ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'completed'");
         await pgPool.query(`CREATE TABLE IF NOT EXISTS merch_order_items (
             id BIGSERIAL PRIMARY KEY,
             order_id BIGINT NOT NULL REFERENCES merch_orders(id) ON DELETE CASCADE,
@@ -550,6 +564,9 @@ async function initializeDatabase() {
         )`);
         await pgPool.query('ALTER TABLE public.merch_order_items ADD COLUMN IF NOT EXISTS category TEXT');
         await pgPool.query('ALTER TABLE public.merch_order_items ADD COLUMN IF NOT EXISTS unit_cost_cents INTEGER');
+        await pgPool.query('ALTER TABLE public.merch_order_items ADD COLUMN IF NOT EXISTS variant_id TEXT');
+        await pgPool.query("ALTER TABLE public.merch_order_items ADD COLUMN IF NOT EXISTS addons_json TEXT NOT NULL DEFAULT '[]'");
+        await pgPool.query("ALTER TABLE public.merch_order_items ADD COLUMN IF NOT EXISTS item_note TEXT NOT NULL DEFAULT ''");
         await pgPool.query(`UPDATE public.merch_order_items AS item SET
             category = COALESCE(item.category, product.category, 'Accessories'),
             unit_cost_cents = COALESCE(item.unit_cost_cents, product.cost_price_cents, 0)
@@ -570,6 +587,20 @@ async function initializeDatabase() {
         await pgPool.query('ALTER TABLE public.merch_order_payments ADD COLUMN IF NOT EXISTS payment_channel TEXT');
         await pgPool.query('ALTER TABLE public.merch_order_payments ADD COLUMN IF NOT EXISTS reference_number TEXT');
         await pgPool.query('UPDATE public.merch_order_payments SET payment_channel = payment_method WHERE payment_channel IS NULL');
+        await pgPool.query(`CREATE TABLE IF NOT EXISTS merch_stock_movements (
+            id TEXT PRIMARY KEY,
+            product_id BIGINT REFERENCES merch_items(id) ON DELETE SET NULL,
+            product_name TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            variant TEXT NOT NULL DEFAULT 'Standard',
+            movement_type TEXT NOT NULL CHECK (movement_type IN ('restock', 'adjustment', 'allocation', 'sale', 'void')),
+            quantity INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            actor_name TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await pgPool.query('CREATE INDEX IF NOT EXISTS idx_merch_stock_movements_created ON merch_stock_movements(created_at DESC)');
         await pgPool.query(`CREATE TABLE IF NOT EXISTS template_repository (
             id BIGSERIAL PRIMARY KEY,
             title TEXT NOT NULL,
@@ -610,7 +641,7 @@ async function initializeDatabase() {
             'members', 'events', 'attendance_logs', 'point_adjustments', 'staff_credentials',
             'announcements', 'announcement_reactions', 'event_tasks', 'event_task_comments', 'event_task_attachments',
             'event_task_assignees', 'event_task_subtasks', 'event_task_audit_logs', 'merch_items', 'merch_item_variants',
-            'merch_orders', 'merch_order_items', 'merch_order_payments', 'template_repository', 'reimbursement_claims'
+            'merch_orders', 'merch_order_items', 'merch_order_payments', 'merch_stock_movements', 'template_repository', 'reimbursement_claims'
         ]) {
             await pgPool.query(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`);
         }
@@ -619,7 +650,7 @@ async function initializeDatabase() {
             public.announcement_reactions, public.event_task_comments, public.event_task_attachments,
             public.event_task_assignees, public.event_task_subtasks, public.event_task_audit_logs, public.merch_items,
             public.merch_item_variants, public.merch_orders, public.merch_order_items,
-            public.merch_order_payments, public.template_repository, public.reimbursement_claims FROM PUBLIC, anon, authenticated`);
+            public.merch_order_payments, public.merch_stock_movements, public.template_repository, public.reimbursement_claims FROM PUBLIC, anon, authenticated`);
         await pgPool.query(`REVOKE ALL ON SEQUENCE public.events_id_seq, public.attendance_logs_id_seq,
             public.point_adjustments_id_seq FROM PUBLIC, anon, authenticated`);
         await pgPool.query('REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC, anon, authenticated');
@@ -945,6 +976,10 @@ async function initializeDatabase() {
         await ensureColumn('merch_items', 'cost_price_cents', 'INTEGER NOT NULL DEFAULT 0');
         await ensureColumn('merch_items', 'is_active', 'INTEGER NOT NULL DEFAULT 1');
         await ensureColumn('merch_items', 'low_stock_threshold', 'INTEGER NOT NULL DEFAULT 5');
+        await ensureColumn('merch_items', 'sku', "TEXT NOT NULL DEFAULT ''");
+        await ensureColumn('merch_items', 'has_variants', 'INTEGER NOT NULL DEFAULT 1');
+        await ensureColumn('merch_items', 'addons_json', "TEXT NOT NULL DEFAULT '[]'");
+        await ensureColumn('merch_items', 'bundle_components_json', "TEXT NOT NULL DEFAULT '[]'");
         await dbRun(`CREATE TABLE IF NOT EXISTS merch_item_variants (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER NOT NULL REFERENCES merch_items(id) ON DELETE CASCADE,
@@ -952,6 +987,13 @@ async function initializeDatabase() {
             inventory INTEGER NOT NULL DEFAULT 0 CHECK (inventory >= 0),
             UNIQUE (item_id, variant)
         )`);
+        await ensureColumn('merch_item_variants', 'variant_id', 'TEXT');
+        await ensureColumn('merch_item_variants', 'sku', "TEXT NOT NULL DEFAULT ''");
+        await ensureColumn('merch_item_variants', 'label', 'TEXT');
+        await ensureColumn('merch_item_variants', 'price_override_cents', 'INTEGER');
+        await dbRun('UPDATE merch_item_variants SET label = variant WHERE label IS NULL');
+        await dbRun("UPDATE merch_item_variants SET variant_id = 'v-' || id WHERE variant_id IS NULL");
+        await dbRun('CREATE UNIQUE INDEX IF NOT EXISTS idx_merch_variant_ids ON merch_item_variants(variant_id)');
         await dbRun(`INSERT OR IGNORE INTO merch_item_variants (item_id, variant, inventory)
             SELECT id, 'Standard', inventory FROM merch_items`);
         await dbRun(`CREATE TABLE IF NOT EXISTS merch_orders (
@@ -992,6 +1034,9 @@ async function initializeDatabase() {
         await ensureColumn('merch_orders', 'refund_amount_cents', 'INTEGER NOT NULL DEFAULT 0');
         await ensureColumn('merch_orders', 'refund_method', 'TEXT');
         await ensureColumn('merch_orders', 'refund_reference_number', 'TEXT');
+        await ensureColumn('merch_orders', 'discount_reason', "TEXT NOT NULL DEFAULT 'Custom'");
+        await ensureColumn('merch_orders', 'change_cents', 'INTEGER NOT NULL DEFAULT 0');
+        await ensureColumn('merch_orders', 'status', "TEXT NOT NULL DEFAULT 'completed'");
         await dbRun('UPDATE merch_orders SET payment_channel = payment_method WHERE payment_channel IS NULL');
         await dbRun(`CREATE TABLE IF NOT EXISTS merch_order_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1005,6 +1050,9 @@ async function initializeDatabase() {
             category TEXT NOT NULL DEFAULT 'Accessories',
             unit_cost_cents INTEGER NOT NULL DEFAULT 0 CHECK (unit_cost_cents >= 0)
         )`);
+        await ensureColumn('merch_order_items', 'variant_id', 'TEXT');
+        await ensureColumn('merch_order_items', 'addons_json', "TEXT NOT NULL DEFAULT '[]'");
+        await ensureColumn('merch_order_items', 'item_note', 'TEXT NOT NULL DEFAULT \'\'');
         await ensureColumn('merch_order_items', 'category', 'TEXT');
         await ensureColumn('merch_order_items', 'unit_cost_cents', 'INTEGER');
         await dbRun(`UPDATE merch_order_items SET
@@ -1023,6 +1071,20 @@ async function initializeDatabase() {
         await ensureColumn('merch_order_payments', 'payment_channel', 'TEXT');
         await ensureColumn('merch_order_payments', 'reference_number', 'TEXT');
         await dbRun('UPDATE merch_order_payments SET payment_channel = payment_method WHERE payment_channel IS NULL');
+        await dbRun(`CREATE TABLE IF NOT EXISTS merch_stock_movements (
+            id TEXT PRIMARY KEY,
+            product_id INTEGER REFERENCES merch_items(id) ON DELETE SET NULL,
+            product_name TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            variant TEXT NOT NULL DEFAULT 'Standard',
+            movement_type TEXT NOT NULL CHECK (movement_type IN ('restock', 'adjustment', 'allocation', 'sale', 'void')),
+            quantity INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            actor_name TEXT NOT NULL,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
+        await dbRun('CREATE INDEX IF NOT EXISTS idx_merch_stock_movements_created ON merch_stock_movements(created_at DESC)');
         await dbRun(`CREATE TABLE IF NOT EXISTS template_repository (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             title TEXT NOT NULL,
@@ -2143,17 +2205,28 @@ app.get('/api/events/:id/attendance-report', requireStaff, async (req, res) => {
 app.get('/api/merch', optionalStaff, async (req, res) => {
     try {
         const items = await dbAll(`SELECT id, name, description, category, price_cents, cost_price_cents,
-            inventory, is_active, low_stock_threshold, image_type, image_filename, updated_at
+            inventory, is_active, low_stock_threshold, sku, has_variants, addons_json,
+            bundle_components_json, image_type, image_filename, updated_at
             FROM merch_items ${req.staff ? '' : 'WHERE is_active = TRUE'} ORDER BY LOWER(name), id`);
         const variants = items.length
-            ? await dbAll(`SELECT item_id, variant, inventory FROM merch_item_variants
+            ? await dbAll(`SELECT item_id, variant, variant_id, sku, label, price_override_cents, inventory FROM merch_item_variants
                 WHERE item_id IN (${items.map(() => '?').join(',')}) ORDER BY item_id, variant`, items.map((item) => item.id))
             : [];
         return res.json(items.map((item) => ({
             ...item,
             is_active: item.is_active === true || Number(item.is_active) === 1,
+            has_variants: item.has_variants === true || Number(item.has_variants) === 1,
+            addons: parseStoredJson(item.addons_json, []),
+            bundle_components: parseStoredJson(item.bundle_components_json, []),
             variants: variants.filter((variant) => String(variant.item_id) === String(item.id))
-                .map(({ variant, inventory }) => ({ variant, inventory: Number(inventory) }))
+                .map((variant) => ({
+                    variant_id: variant.variant_id || `v-${variant.item_id}-${variant.variant}`,
+                    sku: variant.sku || '',
+                    label: variant.label || variant.variant,
+                    variant: variant.variant,
+                    price_override: variant.price_override_cents == null ? null : Number(variant.price_override_cents),
+                    inventory: Number(variant.inventory)
+                }))
         })));
     } catch (error) {
         console.error('Could not list merchandise:', error.message);
@@ -2188,11 +2261,22 @@ function readMerchImage(body) {
     if (!imageData || !allowedTypes.has(imageType) || !imageFilename) {
         return { error: 'Choose a JPEG, PNG, or WebP product image.' };
     }
+
     const bytes = Buffer.from(imageData, 'base64');
     if (!bytes.length || bytes.length > 5 * 1024 * 1024 || bytes.toString('base64') !== imageData) {
         return { error: 'Product images must be no larger than 5 MB.' };
     }
     return { imageType, imageFilename, imageData };
+}
+
+function parseStoredJson(value, fallback) {
+    if (!value) return fallback;
+    try {
+        const parsed = JSON.parse(value);
+        return Array.isArray(parsed) ? parsed : fallback;
+    } catch {
+        return fallback;
+    }
 }
 
 function normalizeMerchVariants(value, fallbackInventory) {
@@ -2206,12 +2290,19 @@ function normalizeMerchVariants(value, fallbackInventory) {
     const normalized = [];
     for (const entry of variants) {
         const variant = typeof entry?.variant === 'string' ? entry.variant.trim() : '';
-        const inventory = entry?.inventory;
-        const key = variant.toLocaleLowerCase();
-        if (!variant || variant.length > 60 || seen.has(key) ||
+        const label = typeof entry?.label === 'string' && entry.label.trim() ? entry.label.trim() : variant;
+        const sku = typeof entry?.sku === 'string' ? entry.sku.trim() : '';
+        const variantId = typeof entry?.variant_id === 'string' && entry.variant_id.trim()
+            ? entry.variant_id.trim().slice(0, 80)
+            : `v-${crypto.randomUUID()}`;
+        const priceOverride = entry?.price_override == null ? null : entry.price_override;
+        const inventory = entry?.inventory ?? entry?.stock_qty;
+        const key = label.toLocaleLowerCase();
+        if (!label || label.length > 60 || seen.has(key) ||
             !Number.isSafeInteger(inventory) || inventory < 0) return null;
+        if (priceOverride != null && (!Number.isSafeInteger(priceOverride) || priceOverride < 0)) return null;
         seen.add(key);
-        normalized.push({ variant, inventory });
+        normalized.push({ variant: label, variantId, sku, label, priceOverride, inventory });
     }
     return normalized;
 }
@@ -2224,6 +2315,10 @@ app.post('/api/merch', requireStaff, requireRoles('admin'), async (req, res) => 
     const costPriceCents = req.body?.cost_price_cents ?? 0;
     const lowStockThreshold = req.body?.low_stock_threshold ?? 5;
     const isActive = req.body?.is_active !== false;
+    const sku = typeof req.body?.sku === 'string' ? req.body.sku.trim() : '';
+    const hasVariants = req.body?.has_variants !== false;
+    const addons = Array.isArray(req.body?.addons) ? req.body.addons : [];
+    const bundleComponents = Array.isArray(req.body?.bundle_components) ? req.body.bundle_components : [];
     const variants = normalizeMerchVariants(req.body?.variants, req.body?.inventory);
     const inventory = variants?.reduce((total, variant) => total + variant.inventory, 0);
     const image = readMerchImage(req.body);
@@ -2231,7 +2326,7 @@ app.post('/api/merch', requireStaff, requireRoles('admin'), async (req, res) => 
         !Number.isSafeInteger(priceCents) || priceCents < 0 ||
         !Number.isSafeInteger(costPriceCents) || costPriceCents < 0 ||
         !Number.isSafeInteger(lowStockThreshold) || lowStockThreshold < 0 ||
-        !Number.isSafeInteger(inventory) || inventory < 0) {
+        !Number.isSafeInteger(inventory) || inventory < 0 || sku.length > 60) {
         return res.status(400).json({ error: 'Enter a product name, category, non-negative price and cost, and valid variant stock.' });
     }
     if (!variants) return res.status(400).json({ error: 'Enter variant stock as unique variant names with whole-number quantities.' });
@@ -2240,16 +2335,19 @@ app.post('/api/merch', requireStaff, requireRoles('admin'), async (req, res) => 
         const inserted = await withWriteTransaction(async () => {
             const result = usesPostgres
                 ? await dbGet(`INSERT INTO merch_items
-                    (name, description, category, price_cents, cost_price_cents, inventory, is_active, low_stock_threshold, image_type, image_filename, image_data)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-                    [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold, image.imageType, image.imageFilename, image.imageData])
+                    (name, description, category, price_cents, cost_price_cents, inventory, is_active, low_stock_threshold, sku, has_variants, addons_json, bundle_components_json, image_type, image_filename, image_data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                    [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold, sku, hasVariants,
+                        JSON.stringify(addons), JSON.stringify(bundleComponents), image.imageType, image.imageFilename, image.imageData])
                 : await dbRun(`INSERT INTO merch_items
-                    (name, description, category, price_cents, cost_price_cents, inventory, is_active, low_stock_threshold, image_type, image_filename, image_data)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                    [name, description, category, priceCents, costPriceCents, inventory, isActive ? 1 : 0, lowStockThreshold, image.imageType, image.imageFilename, image.imageData]);
+                    (name, description, category, price_cents, cost_price_cents, inventory, is_active, low_stock_threshold, sku, has_variants, addons_json, bundle_components_json, image_type, image_filename, image_data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                    [name, description, category, priceCents, costPriceCents, inventory, isActive ? 1 : 0, lowStockThreshold, sku, hasVariants ? 1 : 0,
+                        JSON.stringify(addons), JSON.stringify(bundleComponents), image.imageType, image.imageFilename, image.imageData]);
             const id = result.id || result.lastID;
             for (const variant of variants) {
-                await dbRun('INSERT INTO merch_item_variants (item_id, variant, inventory) VALUES (?, ?, ?)', [id, variant.variant, variant.inventory]);
+                await dbRun('INSERT INTO merch_item_variants (item_id, variant, variant_id, sku, label, price_override_cents, inventory) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [id, variant.variant, variant.variantId, variant.sku, variant.label, variant.priceOverride, variant.inventory]);
             }
             return { id };
         });
@@ -2269,6 +2367,10 @@ app.patch('/api/merch/:id', requireStaff, requireRoles('admin'), async (req, res
     const costPriceCents = req.body?.cost_price_cents ?? 0;
     const lowStockThreshold = req.body?.low_stock_threshold ?? 5;
     const isActive = req.body?.is_active !== false;
+    const sku = typeof req.body?.sku === 'string' ? req.body.sku.trim() : '';
+    const hasVariants = req.body?.has_variants !== false;
+    const addons = Array.isArray(req.body?.addons) ? req.body.addons : [];
+    const bundleComponents = Array.isArray(req.body?.bundle_components) ? req.body.bundle_components : [];
     const variants = normalizeMerchVariants(req.body?.variants, req.body?.inventory);
     const inventory = variants?.reduce((total, variant) => total + variant.inventory, 0);
     const image = readMerchImage(req.body);
@@ -2276,7 +2378,7 @@ app.patch('/api/merch/:id', requireStaff, requireRoles('admin'), async (req, res
     if (!Number.isInteger(id) || id < 1 || !name || name.length > 120 || description.length > 1000 || !category || category.length > 80 ||
         !Number.isSafeInteger(priceCents) || priceCents < 0 ||
         !Number.isSafeInteger(costPriceCents) || costPriceCents < 0 ||
-        !Number.isSafeInteger(lowStockThreshold) || lowStockThreshold < 0 ||
+        !Number.isSafeInteger(lowStockThreshold) || lowStockThreshold < 0 || sku.length > 60 ||
         !Number.isSafeInteger(inventory) || inventory < 0) {
         return res.status(400).json({ error: 'Enter a valid product name, category, non-negative price and cost, and variant stock.' });
     }
@@ -2286,21 +2388,25 @@ app.patch('/api/merch/:id', requireStaff, requireRoles('admin'), async (req, res
         const updated = await withWriteTransaction(async () => {
             const result = image.imageData
                 ? await dbRun(`UPDATE merch_items SET name = ?, description = ?, category = ?, price_cents = ?,
-                    cost_price_cents = ?, inventory = ?, is_active = ?, low_stock_threshold = ?,
-                    image_type = ?, image_filename = ?, image_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-                [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold, image.imageType, image.imageFilename, image.imageData, id])
+                    cost_price_cents = ?, inventory = ?, is_active = ?, low_stock_threshold = ?, sku = ?,
+                    has_variants = ?, addons_json = ?, bundle_components_json = ?, image_type = ?, image_filename = ?, image_data = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+                [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold, sku, hasVariants,
+                    JSON.stringify(addons), JSON.stringify(bundleComponents), image.imageType, image.imageFilename, image.imageData, id])
                 : await dbRun(`UPDATE merch_items SET name = ?, description = ?, category = ?, price_cents = ?,
-                    cost_price_cents = ?, inventory = ?, is_active = ?, low_stock_threshold = ?,
+                    cost_price_cents = ?, inventory = ?, is_active = ?, low_stock_threshold = ?, sku = ?,
+                    has_variants = ?, addons_json = ?, bundle_components_json = ?,
                     image_type = CASE WHEN ? THEN NULL ELSE image_type END,
                     image_filename = CASE WHEN ? THEN NULL ELSE image_filename END,
                     image_data = CASE WHEN ? THEN NULL ELSE image_data END,
                     updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
-                [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold,
+                [name, description, category, priceCents, costPriceCents, inventory, isActive, lowStockThreshold, sku, hasVariants,
+                    JSON.stringify(addons), JSON.stringify(bundleComponents),
                     removeImage, removeImage, removeImage, id]);
             if (!result.changes) return result;
             await dbRun('DELETE FROM merch_item_variants WHERE item_id = ?', [id]);
             for (const variant of variants) {
-                await dbRun('INSERT INTO merch_item_variants (item_id, variant, inventory) VALUES (?, ?, ?)', [id, variant.variant, variant.inventory]);
+                await dbRun('INSERT INTO merch_item_variants (item_id, variant, variant_id, sku, label, price_override_cents, inventory) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    [id, variant.variant, variant.variantId, variant.sku, variant.label, variant.priceOverride, variant.inventory]);
             }
             return result;
         });
@@ -2373,6 +2479,54 @@ app.get('/api/pos/analytics', requireStaff, requireRoles('officer', 'executive',
     } catch (error) {
         console.error('Could not load merchandise analytics:', error.message);
         return res.status(500).json({ error: 'Could not load merchandise analytics.' });
+    }
+});
+
+app.get('/api/pos/movements', requireStaff, async (_req, res) => {
+    try {
+        const movements = await dbAll('SELECT id, product_id, product_name, sku, variant, movement_type, quantity, reason, actor_id, actor_name, created_at FROM merch_stock_movements ORDER BY created_at DESC, id DESC LIMIT 500');
+        return res.json(movements);
+    } catch (error) {
+        console.error('Could not load POS stock movements:', error.message);
+        return res.status(500).json({ error: 'Could not load POS stock movements.' });
+    }
+});
+
+app.post('/api/pos/movements', requireStaff, requireRoles('admin', 'executive', 'officer'), async (req, res) => {
+    const productId = Number(req.body?.product_id);
+    const quantity = Number(req.body?.quantity);
+    const movementType = req.body?.movement_type;
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+    const variantId = typeof req.body?.variant_id === 'string' ? req.body.variant_id : null;
+    if (!Number.isSafeInteger(productId) || productId < 1 || !Number.isSafeInteger(quantity) || quantity === 0 ||
+        !['restock', 'adjustment', 'allocation', 'sale', 'void'].includes(movementType) || !reason || reason.length > 500) {
+        return res.status(400).json({ error: 'Enter a valid stock movement, quantity, and reason.' });
+    }
+    try {
+        const product = await dbGet('SELECT id, name, sku FROM merch_items WHERE id = ?', [productId]);
+        if (!product) return res.status(404).json({ error: 'Product not found.' });
+        const variant = variantId
+            ? await dbGet('SELECT variant_id, sku, label, inventory FROM merch_item_variants WHERE item_id = ? AND variant_id = ?', [productId, variantId])
+            : null;
+        if (variantId && !variant) return res.status(404).json({ error: 'Variant not found.' });
+        await withWriteTransaction(async () => {
+            if (variant) {
+                await dbRun('UPDATE merch_item_variants SET inventory = CASE WHEN inventory + ? < 0 THEN 0 ELSE inventory + ? END WHERE item_id = ? AND variant_id = ?',
+                    [quantity, quantity, productId, variantId]);
+            } else {
+                await dbRun('UPDATE merch_items SET inventory = CASE WHEN inventory + ? < 0 THEN 0 ELSE inventory + ? END WHERE id = ?',
+                    [quantity, quantity, productId]);
+            }
+            await dbRun(`INSERT INTO merch_stock_movements
+                (id, product_id, product_name, sku, variant, movement_type, quantity, reason, actor_id, actor_name)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                [req.body.id || crypto.randomUUID(), productId, product.name, variant?.sku || product.sku || '',
+                    variant?.label || 'Standard', movementType, quantity, reason, req.staff.custom_id, req.staff.name]);
+        });
+        return res.json({ success: true });
+    } catch (error) {
+        console.error('Could not record POS stock movement:', error.message);
+        return res.status(500).json({ error: 'Could not record the stock movement.' });
     }
 });
 
@@ -3313,6 +3467,11 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
             `SELECT task_id, guild_id FROM event_task_assignees WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY guild_id`,
             taskIds
         );
+        const submissions = await dbAll(
+            `SELECT task_id, guild_id, submitted_at, points_awarded
+             FROM event_task_submissions WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY submitted_at`,
+            taskIds
+        );
         const subtasks = await dbAll(
             `SELECT id, task_id, title, completed FROM event_task_subtasks WHERE task_id IN (${taskIds.map(() => '?').join(',')}) ORDER BY id`,
             taskIds
@@ -3325,6 +3484,7 @@ app.get('/api/tasks', requireStaff, requireRoles(...taskStaffRoles), async (req,
             comments: comments.filter((comment) => String(comment.task_id) === String(task.id)),
             attachments: attachments.filter((attachment) => String(attachment.task_id) === String(task.id)),
             assignees: assignees.filter((assignee) => String(assignee.task_id) === String(task.id)).map((assignee) => assignee.guild_id),
+            submissions: submissions.filter((submission) => String(submission.task_id) === String(task.id)),
             subtasks: subtasks.filter((subtask) => String(subtask.task_id) === String(task.id))
         })));
     } catch (error) {
