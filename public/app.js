@@ -108,6 +108,7 @@ let taskFilterMine = false;
 let taskFilterOverdue = false;
 let taskInspectorTaskId = null;
 let taskInspectorDirty = false;
+let taskNotifications = [];
 let activityCalendarDate = getGuildCalendarStart();
 let activityCalendarSelectedDate = getGuildDateString();
 let activityCalendarView = 'month';
@@ -878,6 +879,46 @@ async function loadEventTasks() {
     } catch (error) {
         container.innerHTML = `<div class="empty-state">${escapeHtml(error.message)}</div>`;
     }
+
+
+    async function loadTaskNotifications() {
+        const role = String(authenticatedStaff?.role || '').toLowerCase();
+        const wrap = document.getElementById('task-notification-wrap');
+        if (!['admin', 'executive'].includes(role)) {
+            wrap.classList.add('hidden');
+            return;
+        }
+        wrap.classList.remove('hidden');
+        try {
+            taskNotifications = await api('/api/notifications');
+            const unread = taskNotifications.filter((item) => !item.is_read).length;
+            const badge = document.getElementById('task-notification-count');
+            badge.textContent = String(unread);
+            badge.classList.toggle('hidden', unread === 0);
+            document.getElementById('task-notification-dropdown').innerHTML = taskNotifications.length
+                ? taskNotifications.map((item) => `<button type="button" class="task-notification-item${item.is_read ? '' : ' unread'}" data-task-notification="${Number(item.task_id)}"><strong>${escapeHtml(item.title)}</strong><span>${escapeHtml(item.message)}</span></button>`).join('')
+                : '<p class="task-notification-empty">No review requests.</p>';
+        } catch (error) {
+            console.error('Could not load task notifications:', error);
+        }
+    }
+
+    document.getElementById('task-notification-bell').addEventListener('click', (event) => {
+        event.stopPropagation();
+        document.getElementById('task-notification-dropdown').classList.toggle('hidden');
+    });
+    document.getElementById('task-notification-dropdown').addEventListener('click', (event) => {
+        const item = event.target.closest('[data-task-notification]');
+        if (!item) return;
+        openTab('tab-tasks');
+        openTaskInspector(Number(item.dataset.taskNotification));
+        document.getElementById('task-notification-dropdown').classList.add('hidden');
+    });
+    document.addEventListener('click', (event) => {
+        if (!event.target.closest('#task-notification-wrap')) {
+            document.getElementById('task-notification-dropdown').classList.add('hidden');
+        }
+    });
 }
 
 const TASK_WORKFLOW_STATUSES = [
@@ -1679,8 +1720,20 @@ function renderTaskInspector() {
             <form class="task-inspector-upload-form" data-inspector-upload="${Number(task.id)}"><input class="field" type="file" name="files" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/gif,.gif,image/webp,.webp" multiple required><small>PDF or image · up to 5 MB each</small><button class="button button-quiet" type="submit">Upload files</button></form>
         </section>
         </div>
+        <section class="task-inspector-section task-submission-work">
+            <header><div><h3>Work output &amp; submissions</h3><span>File or external output required</span></div></header>
+            <div class="task-submission-upload" data-task-drop-zone>
+                <strong>Drop work files here</strong><span>PDF, DOCX, PNG, JPG, or ZIP · up to 5 MB each</span>
+                <input id="task-review-files" class="field" type="file" multiple accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.zip">
+            </div>
+            <label>EXTERNAL OUTPUT LINK<input id="task-review-link" class="field" type="url" placeholder="Google Drive, Canva, Figma, GitHub…"></label>
+            <label>SUBMISSION NOTE<textarea id="task-review-note" class="field reason-field" maxlength="2000" placeholder="Summary of changes or completed work"></textarea></label>
+            <p class="task-review-warning hidden" id="task-review-warning">Add a file or external output link before submitting.</p>
+        </section>
         <footer class="task-inspector-footer">
             ${renderTaskVerificationAction(task)}
+            ${['todo', 'in_progress', 'stuck'].includes(status) ? '<button class="button button-primary" type="button" data-submit-review>Submit for Review</button>' : ''}
+            ${status === 'review' && ['admin', 'executive'].includes(String(currentView)) ? '<button class="button button-primary" type="button" data-approve-review>Approve & Mark Done</button><button class="button button-secondary" type="button" data-request-revision>Request Revision</button>' : ''}
             <button class="button button-delete" type="button" data-delete-task="${Number(task.id)}">Delete item</button>
             <button class="button button-quiet" type="button" data-toggle-task-archive="${Number(task.id)}" data-archived="${task.archived ? 'true' : 'false'}">${task.archived ? 'Restore' : 'Archive'}</button>
             <button class="button button-quiet" type="button" data-inspector-close>Cancel</button>
@@ -5345,6 +5398,89 @@ eventTaskList.addEventListener('submit', async (event) => {
 const taskInspectorDrawer = document.getElementById('task-inspector-drawer');
 const taskInspectorContent = document.getElementById('task-inspector-content');
 taskInspectorContent.addEventListener('click', (event) => {
+    const approveReview = event.target.closest('[data-approve-review]');
+    if (approveReview) {
+        const taskId = taskInspectorTaskId;
+        void (async () => {
+            try {
+                await api(`/api/tasks/${taskId}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ workflow_status: 'done', reason: 'Approved submitted work.' })
+                });
+                await api(`/api/tasks/${taskId}/verify`, { method: 'POST' });
+                showToast('Task approved and marked done.');
+                await loadEventTasks();
+                openTaskInspector(taskId);
+            } catch (error) {
+                showToast(error.message, true);
+            }
+        })();
+        return;
+    }
+    const requestRevision = event.target.closest('[data-request-revision]');
+    if (requestRevision) {
+        const feedback = window.prompt('Describe the requested revision:');
+        if (!feedback?.trim()) return;
+        const taskId = taskInspectorTaskId;
+        void (async () => {
+            try {
+                await api(`/api/tasks/${taskId}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ workflow_status: 'in_progress', reason: `Revision requested: ${feedback.trim()}` })
+                });
+                await api(`/api/tasks/${taskId}/comments`, {
+                    method: 'POST',
+                    body: JSON.stringify({ body: `Revision requested: ${feedback.trim()}` })
+                });
+                showToast('Revision requested.');
+                await loadEventTasks();
+                openTaskInspector(taskId);
+            } catch (error) {
+                showToast(error.message, true);
+            }
+        })();
+        return;
+    }
+    const submitReview = event.target.closest('[data-submit-review]');
+    if (submitReview) {
+        const taskId = taskInspectorTaskId;
+        const outputLink = document.getElementById('task-review-link').value.trim();
+        const note = document.getElementById('task-review-note').value.trim();
+        const files = document.getElementById('task-review-files').files;
+        const warning = document.getElementById('task-review-warning');
+        warning.classList.toggle('hidden', Boolean(outputLink || files.length));
+        if (!outputLink && !files.length) return;
+        submitReview.disabled = true;
+        void (async () => {
+            try {
+                for (const file of files) {
+                    if (file.size > 5 * 1024 * 1024) throw new Error(`${file.name} is larger than 5 MB.`);
+                    const content = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+                        reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+                        reader.readAsDataURL(file);
+                    });
+                    await api(`/api/tasks/${taskId}/attachments`, {
+                        method: 'POST',
+                        body: JSON.stringify({ filename: file.name, mime_type: file.type || 'application/octet-stream', content_base64: content })
+                    });
+                }
+                await api(`/api/tasks/${taskId}/submit-review`, {
+                    method: 'POST',
+                    body: JSON.stringify({ output_link: outputLink, submission_note: note })
+                });
+                showToast('Task submitted for review — Executive Board & Admins have been notified.');
+                taskInspectorDirty = false;
+                await loadEventTasks();
+                openTaskInspector(taskId);
+            } catch (error) {
+                submitReview.disabled = false;
+                showToast(error.message, true);
+            }
+        })();
+        return;
+    }
     const verifyButton = event.target.closest('[data-verify-task]');
     if (verifyButton) {
         void (async () => {
@@ -5814,6 +5950,7 @@ api('/api/status').then((status) => {
 api('/api/auth/me').then((result) => {
     authenticatedStaff = result.staff;
     setView(authenticatedStaff.role);
+    void loadTaskNotifications();
 }).catch(() => setView('member')).finally(() => {
     refreshData();
     window.setInterval(refreshData, 15000);
