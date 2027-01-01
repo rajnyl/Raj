@@ -1376,12 +1376,22 @@ function renderTaskEventTasks() {
         <span aria-hidden="true">＋</span><input class="field" name="title" maxlength="160" required placeholder="Add item to ${taskStatusLabel(status)} (press Enter)…" aria-label="Add item to ${taskStatusLabel(status)}">
     </form>`;
     if (taskView === 'table') {
+        if (!visibleTasks.length) {
+            container.innerHTML = `<div class="task-empty-workspace compact">
+                <strong>${escapeHtml(noMatches)}</strong>
+                <button class="button button-primary" type="button" data-task-create-empty>＋ Create first task</button>
+            </div>`;
+            renderTaskCalendar(visibleTasks);
+            return;
+        }
         const groups = TASK_WORKFLOW_STATUSES.map((status) => {
             const tasks = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === status.value);
-            return `<details class="task-status-group group-${status.value}" open>
-                <summary><span class="task-group-marker"></span><strong>${status.label}</strong><span class="task-group-count">${tasks.length}</span></summary>
+            const hasTasks = tasks.length > 0;
+            return `<details class="task-status-group group-${status.value}"${hasTasks ? ' open' : ''}>
+                <summary><span class="task-group-marker"></span><strong>${status.label}</strong><span class="task-group-count">${tasks.length}</span>
+                    <button class="task-group-add" type="button" data-task-add-status="${status.value}" aria-label="Add item to ${status.label}" title="Add item">＋</button></summary>
                 <div class="task-table-scroll"><table class="task-main-table">
-                    <thead><tr><th>Item</th><th>Person</th><th>Status</th><th>Priority</th><th>Due Date</th><th>Points</th></tr></thead>
+                    <thead><tr><th>Item</th><th>Person</th><th>Due Date</th><th>Priority</th><th>Status</th></tr></thead>
                     <tbody>${tasks.map((task) => {
                         const taskStatus = getTaskWorkflowStatus(task);
                         const isOverdue = task.deadline && task.deadline < today && taskStatus !== 'done';
@@ -1394,18 +1404,16 @@ function renderTaskEventTasks() {
                                 ${subtasks.length ? `<span class="task-item-count">${completed}/${subtasks.length} subtasks</span>` : ''}
                                 ${(task.comments || []).length ? `<span class="task-item-count">▤ ${(task.comments || []).length}</span>` : ''}</span></div></td>
                             <td>${renderTaskPersonStack(task)}</td>
-                            <td>${renderTaskStatusSelect(task)}</td><td>${renderTaskPrioritySelect(task)}</td>
                             <td class="task-table-due${isOverdue ? ' overdue' : ''}">${task.deadline ? escapeHtml(formatGuildDate(task.deadline)) : '—'}</td>
-                            <td class="task-table-points">${renderTaskVerificationBadge(task) || '2 pts'}${renderTaskVerificationAction(task)}</td>
+                            <td>${renderTaskPrioritySelect(task)}</td>
+                            <td>${renderTaskStatusSelect(task)}</td>
                         </tr>`;
-                    }).join('')}
-                    ${tasks.length ? '' : `<tr><td class="task-group-empty" colspan="6">${escapeHtml(noMatches)}</td></tr>`}
-                    <tr class="task-quick-add-row"><td colspan="6">${renderQuickAdd(status.value)}</td></tr>
+                    }).join('') || `<tr><td class="task-group-empty" colspan="5">No items in ${escapeHtml(status.label)}.</td></tr>`}
                     </tbody>
                 </table></div>
             </details>`;
         }).join('');
-        container.innerHTML = `${visibleTasks.length ? '' : `<div class="task-empty-workspace">${escapeHtml(noMatches)}</div>`}<div class="task-main-table-groups">${groups}</div>`;
+        container.innerHTML = `<div class="task-main-table-groups">${groups}</div>`;
     } else if (taskView === 'board') {
         const columns = TASK_WORKFLOW_STATUSES.map((status) => {
             const tasks = visibleTasks.filter((task) => getTaskWorkflowStatus(task) === status.value);
@@ -1439,17 +1447,25 @@ function renderTaskEventTasks() {
                 people.get(id)?.tasks.push(task);
             }
         }
-        const personLanes = [...people.values()].sort((left, right) => left.member.name.localeCompare(right.member.name))
-            .map(({ member, tasks }) => `<details class="task-person-lane" data-person-key="${escapeHtml(member.custom_id)}"${collapsedPersonKeys.has(member.custom_id) ? '' : ' open'}>
+        const assignedPeople = [...people.values()].sort((left, right) => left.member.name.localeCompare(right.member.name))
+            .filter(({ tasks }) => tasks.length);
+        const emptyPeople = [...people.values()].sort((left, right) => left.member.name.localeCompare(right.member.name))
+            .filter(({ tasks }) => !tasks.length);
+        const personLanes = assignedPeople
+            .map(({ member, tasks }) => `<details class="task-person-lane" data-person-key="${escapeHtml(member.custom_id)}"${collapsedPersonKeys.has(member.custom_id) || tasks.length > 8 ? '' : ' open'}>
                 <summary><span class="workspace-active-avatar">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span>
                     <span><strong>${escapeHtml(member.name)}</strong><small>${tasks.length} ${tasks.length === 1 ? 'item' : 'items'}</small></span></summary>
                 <div class="task-person-lane-items">${tasks.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">No assigned items</p>'}</div>
             </details>`).join('');
-        container.innerHTML = `<div class="task-by-person-board">${personLanes}
-            <details class="task-person-lane task-unassigned-lane" data-person-key="unassigned"${collapsedPersonKeys.has('unassigned') ? '' : ' open'}>
+        container.innerHTML = `<div class="task-by-person-board">${personLanes || '<p class="task-column-empty">No assigned items in this view.</p>'}
+            ${unassigned.length ? `<details class="task-person-lane task-unassigned-lane" data-person-key="unassigned">
                 <summary><span class="task-unassigned-avatar">＋</span><span><strong>Unassigned Items</strong><small>${unassigned.length} ${unassigned.length === 1 ? 'item' : 'items'}</small></span></summary>
-                <div class="task-person-lane-items">${unassigned.map(renderTaskWorkspaceCard).join('') || '<p class="task-column-empty">Everything has an owner</p>'}</div>
-            </details>
+                <div class="task-person-lane-items">${unassigned.map(renderTaskWorkspaceCard).join('')}</div>
+            </details>` : ''}
+            ${emptyPeople.length ? `<details class="task-person-lane task-empty-members">
+                <summary><span class="task-unassigned-avatar">＋</span><span><strong>Show unassigned members (${emptyPeople.length})</strong><small>Members with no assigned items</small></span></summary>
+                <div class="task-person-lane-items task-empty-member-list">${emptyPeople.map(({ member }) => `<div><span class="workspace-active-avatar">${escapeHtml(member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase())}</span><strong>${escapeHtml(member.name)}</strong><small>0 items</small></div>`).join('')}</div>
+            </details>` : ''}
         </div>`;
     } else {
         container.innerHTML = '';
@@ -1494,6 +1510,37 @@ function populateTaskEventSelect(select, workspaceId, selectedEventId, canUseNoE
     }
 }
 
+function renderTaskAssigneePicker(selectedIds = []) {
+    const membersByName = members
+        .filter((member) => member.custom_id)
+        .sort((left, right) => left.name.localeCompare(right.name));
+    const selected = new Set(selectedIds);
+    const options = membersByName.map((member) => {
+        const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
+        return `<label class="task-assignee-option"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${selected.has(member.custom_id) ? ' checked' : ''}><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)} · ${escapeHtml(member.role || 'Member')}</span></label>`;
+    }).join('');
+    return `<fieldset class="task-assignee-picker" data-task-assignee-picker>
+        <legend>ASSIGNED MEMBERS</legend>
+        <button class="task-assignee-dropdown-trigger" type="button" aria-expanded="false">
+            <span class="task-assignee-trigger-text">${selected.size ? `${selected.size} selected` : 'Select assignee(s)…'}</span>
+            <span class="task-assignee-selected-count">${selected.size} selected</span>
+        </button>
+        <div class="task-assignee-popover" hidden>
+            <input class="field task-assignee-popover-search" type="search" placeholder="Search name or role…" aria-label="Search assignees">
+            <div class="task-assignee-options">${options || '<p class="muted">No members available</p>'}</div>
+            <div class="task-assignee-popover-actions"><button class="button button-quiet" type="button" data-assignee-clear>Clear</button><button class="button button-secondary" type="button" data-assignee-done>Done</button></div>
+        </div>
+    </fieldset>`;
+}
+
+function syncTaskAssigneePicker(picker) {
+    const checked = [...picker.querySelectorAll('input[name="assignees"]:checked')];
+    const triggerText = picker.querySelector('.task-assignee-trigger-text');
+    const count = picker.querySelector('.task-assignee-selected-count');
+    if (triggerText) triggerText.textContent = checked.length ? `${checked.length} selected` : 'Select assignee(s)…';
+    if (count) count.textContent = `${checked.length} selected`;
+}
+
 function renderTaskInspector() {
     const container = document.getElementById('task-inspector-content');
     if (taskInspectorCreateMode) {
@@ -1520,10 +1567,7 @@ function renderTaskInspector() {
                     </div>
                     <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000"></textarea></label>
                     <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" placeholder="https://…"></label>
-                    <fieldset class="task-assignee-picker"><legend>PEOPLE</legend><div class="task-assignee-chips">${members.filter((member) => member.custom_id).map((member) => {
-                        const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
-                        return `<label class="task-assignee-chip"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)}</span></label>`;
-                    }).join('') || '<span class="muted">No members available</span>'}</div></fieldset>
+                    ${renderTaskAssigneePicker()}
                 </form>
             </div>
             <footer class="task-inspector-footer">
@@ -1551,6 +1595,10 @@ function renderTaskInspector() {
     const comments = task.comments || [];
     const attachments = task.attachments || [];
     const assignees = task.assignees || [];
+    const submissions = task.submissions || [];
+    const submittedAssignees = assignees.filter((guildId) =>
+        submissions.some((submission) => submission.guild_id === guildId && submission.submitted_at)
+    );
     const attachmentRows = attachments.map((attachment) => {
         const url = `/api/tasks/${Number(task.id)}/attachments/${Number(attachment.id)}`;
         return attachment.mime_type?.startsWith('image/')
@@ -1579,11 +1627,27 @@ function renderTaskInspector() {
             ${renderTaskVerificationBadge(task)}
             <label class="task-inspector-description-label">DESCRIPTION<textarea class="field reason-field" name="description" maxlength="5000">${escapeHtml(task.description || '')}</textarea></label>
             <label class="task-inspector-link-label">REFERENCE LINK<input class="field" name="link_url" type="url" maxlength="2000" value="${escapeHtml(task.link_url || '')}" placeholder="https://…"></label>
-            <fieldset class="task-assignee-picker"><legend>PEOPLE</legend><div class="task-assignee-chips">${members.filter((member) => member.custom_id).map((member) => {
-                const initials = member.name.trim().split(/\s+/).map((part) => part[0]).slice(0, 2).join('').toUpperCase();
-                return `<label class="task-assignee-chip${assignees.includes(member.custom_id) ? ' selected' : ''}"><input type="checkbox" name="assignees" value="${escapeHtml(member.custom_id)}"${assignees.includes(member.custom_id) ? ' checked' : ''}><span class="task-person-avatar">${escapeHtml(initials)}</span><span>${escapeHtml(member.name)}</span></label>`;
-            }).join('') || '<span class="muted">No members available</span>'}</div></fieldset>
+            ${renderTaskAssigneePicker(assignees)}
         </form>
+        <section class="task-inspector-section task-inspector-submissions">
+            <header><div><h3>Officer submissions</h3><span>${submittedAssignees.length}/${assignees.length} submitted</span></div></header>
+            ${assignees.length ? assignees.map((guildId) => {
+                const member = members.find((item) => item.custom_id === guildId);
+                const submission = submissions.find((item) => item.guild_id === guildId);
+                const submitted = Boolean(submission?.submitted_at);
+                const submittedAt = submitted ? parseServerTimestamp(submission.submitted_at) : null;
+                const submittedDate = submittedAt && !Number.isNaN(submittedAt.valueOf())
+                    ? submittedAt.toLocaleString()
+                    : 'Date unavailable';
+                const awardState = Number(submission?.points_awarded || 0) > 0
+                    ? 'Verified · 2 pts'
+                    : submitted ? 'Pending verification · 2 pts' : 'Not submitted';
+                return `<div class="task-inspector-submission${submitted ? ' submitted' : ''}">
+                    <span><strong>${escapeHtml(member?.name || guildId)}</strong><small>${escapeHtml(guildId)}</small></span>
+                    <span><strong>${awardState}</strong>${submitted ? `<small>${escapeHtml(submittedDate)}</small>` : ''}</span>
+                </div>`;
+            }).join('') : '<p class="muted">No officers are assigned to this task.</p>'}
+        </section>
         <section class="task-inspector-section task-inspector-subitems">
             <header><div><h3>Subitems / checklist</h3><span>${completedSubtasks}/${subtasks.length} complete</span></div></header>
             <div class="task-inspector-checklist">${subtasks.map((item) => {
@@ -1866,6 +1930,39 @@ async function loadMerch() {
     renderInventoryManager();
 }
 
+function addMerchVariantRow(name = '', inventory = 0) {
+    const editor = document.getElementById('merch-variants-editor');
+    const row = document.createElement('div');
+    row.className = 'merch-variant-row';
+    row.innerHTML = `
+        <input class="field merch-variant-name" type="text" maxlength="60" required placeholder="Variant name" aria-label="Variant name">
+        <input class="field merch-variant-stock" type="number" min="0" step="1" required value="0" aria-label="Variant stock">
+        <button class="button button-quiet merch-remove-variant" type="button" aria-label="Remove variant">Remove</button>`;
+    row.querySelector('.merch-variant-name').value = name;
+    row.querySelector('.merch-variant-stock').value = Number.isSafeInteger(Number(inventory)) ? Number(inventory) : 0;
+    row.querySelector('.merch-remove-variant').addEventListener('click', () => {
+        row.remove();
+        if (!editor.querySelector('.merch-variant-row')) addMerchVariantRow('Standard', 0);
+    });
+    editor.appendChild(row);
+}
+
+function setMerchVariantRows(variants) {
+    const editor = document.getElementById('merch-variants-editor');
+    editor.replaceChildren();
+    const rows = variants?.length ? variants : [{ variant: 'Standard', inventory: 0 }];
+    rows.forEach((variant) => addMerchVariantRow(variant.variant, Number(variant.inventory) || 0));
+}
+
+function readMerchVariantRows() {
+    return Array.from(document.querySelectorAll('#merch-variants-editor .merch-variant-row')).map((row) => ({
+        variant: row.querySelector('.merch-variant-name').value.trim(),
+        inventory: Number(row.querySelector('.merch-variant-stock').value)
+    }));
+}
+
+setMerchVariantRows([{ variant: 'Standard', inventory: 0 }]);
+
 function renderMerch() {
     const container = document.getElementById('merch-list');
     const isAdmin = currentView === 'admin';
@@ -1899,6 +1996,7 @@ function renderMerch() {
         const variants = item.variants?.length ? item.variants : [{ variant: 'Standard', inventory: Number(item.inventory) || 0 }];
         const totalInventory = variants.reduce((total, variant) => total + Number(variant.inventory), 0);
         const variantOptions = variants.map((variant) => `<option value="${escapeHtml(variant.variant)}"${Number(variant.inventory) < 1 ? ' disabled' : ''}>${escapeHtml(variant.variant)} · ${Number(variant.inventory)} in stock</option>`).join('');
+        const variantList = variants.map((variant) => `<span class="merch-variant-chip ${Number(variant.inventory) < 1 ? 'sold-out' : ''}" title="${Number(variant.inventory)} in stock">${escapeHtml(variant.variant)}<small>${Number(variant.inventory)} in stock</small></span>`).join('');
         return `<article class="panel merch-card${totalInventory === 0 ? ' merch-sold-out' : ''}">
             ${item.image_type ? `<img class="merch-product-image" src="/api/merch/${Number(item.id)}/image" alt="${escapeHtml(item.name)}" loading="lazy">` : '<div class="merch-image-placeholder" aria-hidden="true">NCGG</div>'}
             <div class="merch-card-body">
@@ -1906,6 +2004,7 @@ function renderMerch() {
                 <span class="merch-category-label">${escapeHtml(item.category || 'Accessories')}${item.is_active ? '' : ' · INACTIVE'}</span>
                 <h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(item.description || 'Guild merchandise')}</p>
                 <strong class="merch-price">${formatMerchPrice(item.price_cents)}</strong>
+                <div class="merch-variant-list" aria-label="Variants">${variantList}</div>
                 <label class="merch-variant-picker">VARIANT<select class="field" data-product-variant="${Number(item.id)}">${variantOptions}</select></label>
                 <button class="button button-primary pos-add-button" type="button" data-add-to-cart="${Number(item.id)}"${totalInventory < 1 ? ' disabled' : ''}>
                     ${totalInventory < 1 ? 'Unavailable' : '＋ Add to order'}
@@ -2207,22 +2306,983 @@ async function setPosTab(tab) {
         button.setAttribute('aria-selected', String(selected));
     });
     document.querySelectorAll('[data-pos-panel]').forEach((panel) => panel.classList.toggle('hidden', panel.dataset.posPanel !== tab));
-    if (tab === 'orders') await loadPosOrders();
-    if (tab === 'analytics') await loadPosAnalytics();
-    if (tab === 'inventory') {
-        await loadMerch();
+    if (tab === 'inventory') await loadMerch();
+    if (tab === 'movements') await loadPosMovements();
+    if (tab === 'reports') {
+        await loadPosOrders();
+        renderPosReports();
     }
 }
 
-document.getElementById('pos-summary-apply').addEventListener('click', () => {
-    void loadPosAdminSummary().catch((error) => showToast(error.message, true));
+let posMovements = [];
+let posReportRange = 'today';
+let posSelectedCategory = '';
+let posSelectedProductId = null;
+let posMember = null;
+const posCartMeta = new Map();
+const POS_QUEUE_ID = 'ncgg_pos_queue';
+
+function posCanManage() {
+    const role = String(authenticatedStaff?.role || currentView || '').toLowerCase();
+    return ['admin', 'executive', 'president', 'vice president', 'treasurer', 'auditor', 'logistics', 'merch head'].includes(role);
+}
+
+function posCanVoid() {
+    const role = String(authenticatedStaff?.role || currentView || '').toLowerCase();
+    return ['admin', 'executive', 'treasurer'].includes(role);
+}
+
+function normalizePosProducts(items) {
+    return (items || []).map((item) => {
+        const variants = (item.variants || []).map((variant, index) => ({
+            variant_id: String(variant.variant_id || variant.id || `v-${item.id}-${index}`),
+            sku: variant.sku || `${item.sku || item.id}-${index + 1}`,
+            label: variant.label || variant.variant || 'Standard',
+            price_override: variant.price_override ?? null,
+            inventory: Number(variant.inventory || 0)
+        }));
+        return {
+            ...item,
+            sku: item.sku || `NCGG-${item.id}`,
+            base_price: Number(item.base_price ?? item.price_cents ?? 0),
+            cost_price: Number(item.cost_price ?? item.cost_price_cents ?? 0),
+            variants,
+            addons: (item.addons || []).map((addon, index) => ({
+                addon_id: String(addon.addon_id || `a-${item.id}-${index}`),
+                label: addon.label || addon.name || 'Add-on',
+                price_cents: Number(addon.price_cents || 0)
+            })),
+            bundle_components: item.bundle_components || [],
+            has_variants: item.has_variants !== false,
+            low_stock_threshold: Number(item.low_stock_threshold ?? 5)
+        };
+    });
+}
+
+function posProductStock(item) {
+    return item.variants.length
+        ? item.variants.reduce((sum, variant) => sum + Number(variant.inventory), 0)
+        : Number(item.inventory || 0);
+}
+
+function posStockLabel(item) {
+    const stock = posProductStock(item);
+    if (stock <= 0) return { label: 'Out of Stock', className: 'out-of-stock' };
+    if (stock <= item.low_stock_threshold) return { label: 'Low Stock', className: 'low-stock' };
+    return { label: 'In Stock', className: 'in-stock' };
+}
+
+function posVariantPrice(item, variant) {
+    return variant?.price_override == null ? Number(item.base_price) : Number(variant.price_override);
+}
+
+function posCartKey(itemId, variantId) {
+    return `${itemId}::${variantId || 'standard'}`;
+}
+
+function posCartItemDetails(key) {
+    const [itemId, variantId] = key.split('::');
+    const item = merchItems.find((row) => Number(row.id) === Number(itemId));
+    const variant = item?.variants.find((row) => String(row.variant_id) === variantId);
+    return { item, variant };
+}
+
+function posCartSubtotal() {
+    let total = 0;
+    for (const [key, quantity] of merchCart) {
+        const { item, variant } = posCartItemDetails(key);
+        if (!item) continue;
+        const meta = posCartMeta.get(key) || {};
+        const addons = (meta.addons || []).reduce((sum, addonId) => {
+            const addon = item.addons.find((row) => String(row.addon_id) === String(addonId));
+            return sum + Number(addon?.price_cents || 0);
+        }, 0);
+        total += (posVariantPrice(item, variant) + addons) * quantity;
+    }
+    return total;
+}
+
+function posDiscountCents(subtotal) {
+    const amount = Number(document.getElementById('pos-discount').value || 0);
+    if (document.getElementById('pos-discount-type').value === 'fixed') {
+        return Math.min(subtotal, Math.round(amount * 100));
+    }
+    return Math.min(subtotal, Math.round(subtotal * Math.min(100, amount) / 100));
+}
+
+function renderPosCategoryChips() {
+    const categories = ['All', 'Apparel', 'Lanyards & Pins', 'Stickers', 'Bundles', 'Refreshments'];
+    const container = document.getElementById('pos-category-chips');
+    container.innerHTML = categories.map((category) => {
+        const selected = category === 'All' ? !posSelectedCategory : posSelectedCategory === category;
+        return `<button class="pos-category-chip${selected ? ' active' : ''}" type="button" data-pos-category="${escapeHtml(category)}">${escapeHtml(category)}</button>`;
+    }).join('');
+}
+
+function renderMerch() {
+    const search = document.getElementById('merch-search').value.trim().toLowerCase();
+    const stockFilter = document.getElementById('merch-stock-filter').value;
+    const categoryFilter = document.getElementById('merch-category-filter').value || posSelectedCategory;
+    const categories = [...new Set(merchItems.map((item) => item.category).filter(Boolean))].sort();
+    const categorySelect = document.getElementById('merch-category-filter');
+    const savedCategory = categorySelect.value;
+    categorySelect.innerHTML = '<option value="">All categories</option>' + categories.map((category) =>
+        `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`
+    ).join('');
+    if (categories.includes(savedCategory)) categorySelect.value = savedCategory;
+    const items = merchItems.filter((item) => {
+        const stock = posProductStock(item);
+        const stockState = posStockLabel(item).className;
+        return item.is_active !== false &&
+            (!search || `${item.name} ${item.sku} ${item.description || ''}`.toLowerCase().includes(search)) &&
+            (!categoryFilter || item.category === categoryFilter) &&
+            (stockFilter === 'all' || (stockFilter === 'available' && stock > 0) ||
+                (stockFilter === 'low' && stockState === 'low-stock') ||
+                (stockFilter === 'sold-out' && stock <= 0));
+    });
+    document.getElementById('merch-results-count').textContent = `${items.length} ${items.length === 1 ? 'item' : 'items'}`;
+    document.getElementById('merch-list').innerHTML = items.length ? items.map((item) => {
+        const stock = posStockLabel(item);
+        const variantCount = item.variants.length;
+        return `<article class="panel merch-card${stock.className === 'out-of-stock' ? ' merch-sold-out' : ''}">
+            ${item.image_type ? `<img class="merch-product-image" src="/api/merch/${Number(item.id)}/image" alt="${escapeHtml(item.name)}" loading="lazy">` : '<div class="merch-image-placeholder" aria-hidden="true">NCGG</div>'}
+            <div class="merch-card-body">
+                <span class="merch-stock ${stock.className}">${escapeHtml(stock.label)}</span>
+                <span class="merch-category-label">${escapeHtml(item.category)} · ${escapeHtml(item.sku)}</span>
+                <h2>${escapeHtml(item.name)}</h2><p>${escapeHtml(item.description || 'Guild merchandise')}</p>
+                <strong class="merch-price">${formatMerchPrice(item.base_price)}</strong>
+                <small class="muted">${stock.className === 'out-of-stock' ? 'No stock available' : `${stock === 'Low Stock' ? '' : ''}${posProductStock(item)} units · ${variantCount ? `${variantCount} variants` : 'Standard item'}`}</small>
+                <button class="button button-primary pos-add-button" type="button" data-pos-option="${Number(item.id)}"${stock.className === 'out-of-stock' ? ' disabled' : ''}>
+                    ${stock.className === 'out-of-stock' ? 'Unavailable' : variantCount || item.addons.length ? 'Choose options' : '＋ Add to cart'}
+                </button>
+            </div>
+        </article>`;
+    }).join('') : '<div class="empty-state">No products match this view.</div>';
+    renderPosCategoryChips();
+    renderMerchCart();
+}
+
+function renderMerchCart() {
+    const container = document.getElementById('pos-cart-items');
+    const lines = [];
+    for (const [key, quantity] of merchCart) {
+        const { item, variant } = posCartItemDetails(key);
+        if (!item) {
+            merchCart.delete(key);
+            posCartMeta.delete(key);
+            continue;
+        }
+        const maxStock = Number(variant?.inventory || item.inventory || 0);
+        const safeQuantity = Math.min(quantity, maxStock);
+        if (safeQuantity !== quantity) merchCart.set(key, safeQuantity);
+        if (!safeQuantity) {
+            merchCart.delete(key);
+            posCartMeta.delete(key);
+            continue;
+        }
+        const meta = posCartMeta.get(key) || {};
+        const addonNames = (meta.addons || []).map((id) => item.addons.find((addon) => String(addon.addon_id) === String(id))?.label).filter(Boolean);
+        const unitPrice = posVariantPrice(item, variant) + (meta.addons || []).reduce((sum, id) =>
+            sum + Number(item.addons.find((addon) => String(addon.addon_id) === String(id))?.price_cents || 0), 0);
+        lines.push(`<article class="pos-cart-line">
+            <div class="pos-cart-line-info"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(variant?.label || 'Standard')}${addonNames.length ? ` · ${escapeHtml(addonNames.join(', '))}` : ''} · ${formatMerchPrice(unitPrice)} each</small></div>
+            <div class="pos-quantity-control"><button type="button" data-cart-change="${escapeHtml(key)}" data-quantity-delta="-1">−</button><span>${safeQuantity}</span><button type="button" data-cart-change="${escapeHtml(key)}" data-quantity-delta="1"${safeQuantity >= maxStock ? ' disabled' : ''}>＋</button></div>
+            <strong class="pos-line-total">${formatMerchPrice(unitPrice * safeQuantity)}</strong>
+            <button type="button" class="pos-remove-line" data-cart-remove="${escapeHtml(key)}">Remove</button>
+            <input class="pos-cart-line-note" data-cart-note="${escapeHtml(key)}" maxlength="120" value="${escapeHtml(meta.note || '')}" placeholder="Item note">
+        </article>`);
+    }
+    container.innerHTML = lines.length ? lines.join('') : '<p class="pos-cart-empty">Add products to start an order.</p>';
+    const subtotal = posCartSubtotal();
+    const discount = posDiscountCents(subtotal);
+    const total = subtotal - discount;
+    document.getElementById('pos-cart-subtotal').textContent = formatMerchPrice(subtotal);
+    document.getElementById('pos-cart-discount').textContent = `−${formatMerchPrice(discount)}`;
+    document.getElementById('pos-cart-total').textContent = formatMerchPrice(total);
+    const count = [...merchCart.values()].reduce((sum, quantity) => sum + quantity, 0);
+    document.getElementById('mobile-pos-cart-count').textContent = `${count} ${count === 1 ? 'item' : 'items'}`;
+    document.getElementById('mobile-pos-cart-total').textContent = formatMerchPrice(total);
+    renderPosPaymentControls(total);
+}
+
+function renderPosPaymentControls(totalCents = posCartSubtotal() - posDiscountCents(posCartSubtotal())) {
+    const method = document.getElementById('pos-payment-method').value;
+    document.getElementById('pos-cash-controls').classList.toggle('hidden', method !== 'cash');
+    document.getElementById('pos-reference-wrap').classList.toggle('hidden', method !== 'gcash');
+    document.getElementById('pos-online-note').classList.toggle('hidden', method !== 'online');
+    document.getElementById('pos-reference-number').required = method === 'gcash';
+    const tendered = Math.round(Number(document.getElementById('pos-cash-tendered').value || 0) * 100);
+    const change = Math.max(0, tendered - totalCents);
+    document.getElementById('pos-change-due').textContent = formatMerchPrice(change);
+    document.getElementById('pos-checkout').disabled = !merchCart.size || (method === 'cash' && tendered < totalCents);
+}
+
+function openPosVariantDialog(itemId) {
+    const item = merchItems.find((row) => Number(row.id) === Number(itemId));
+    if (!item) return;
+    posSelectedProductId = item.id;
+    document.getElementById('pos-variant-product-id').value = item.id;
+    document.getElementById('pos-variant-title').textContent = item.name;
+    document.getElementById('pos-variant-product').textContent = `${item.sku} · ${item.category}`;
+    document.getElementById('pos-variant-options').innerHTML = item.variants.length
+        ? item.variants.map((variant) => `<label class="pos-option-choice${variant.inventory <= 0 ? ' disabled' : ''}">
+            <span><strong>${escapeHtml(variant.label)}</strong><small>${escapeHtml(variant.sku)} · ${Number(variant.inventory)} in stock</small></span>
+            <span>${formatMerchPrice(posVariantPrice(item, variant))}</span>
+            <input type="radio" name="variant" value="${escapeHtml(variant.variant_id)}"${variant.inventory <= 0 ? ' disabled' : ''}${item.variants.findIndex((row) => row.inventory > 0) === item.variants.indexOf(variant) ? ' checked' : ''}>
+        </label>`).join('')
+        : '<p class="muted">Standard item · no variants required.</p>';
+    document.getElementById('pos-addon-options').innerHTML = item.addons.length
+        ? `<p class="eyebrow">ADD-ONS</p>${item.addons.map((addon) =>
+            `<label class="pos-option-choice"><span>${escapeHtml(addon.label)}</span><span>+${formatMerchPrice(addon.price_cents)}</span><input type="checkbox" name="addon" value="${escapeHtml(addon.addon_id)}"></label>`
+        ).join('')}` : '';
+    document.getElementById('pos-item-note').value = '';
+    document.getElementById('pos-option-total').textContent = formatMerchPrice(item.base_price);
+    document.getElementById('pos-variant-dialog').showModal();
+}
+
+function updatePosOptionTotal() {
+    const item = merchItems.find((row) => Number(row.id) === Number(posSelectedProductId));
+    if (!item) return;
+    const variantId = document.querySelector('#pos-variant-form input[name="variant"]:checked')?.value;
+    const variant = item.variants.find((row) => String(row.variant_id) === String(variantId));
+    const addons = [...document.querySelectorAll('#pos-variant-form input[name="addon"]:checked')].map((input) =>
+        item.addons.find((addon) => String(addon.addon_id) === input.value)?.price_cents || 0);
+    document.getElementById('pos-option-total').textContent = formatMerchPrice(posVariantPrice(item, variant) + addons.reduce((sum, value) => sum + value, 0));
+}
+
+function addPosItemToCart(itemId, variantId, addonIds = [], note = '') {
+    const item = merchItems.find((row) => Number(row.id) === Number(itemId));
+    const variant = item?.variants.find((row) => String(row.variant_id) === String(variantId));
+    if (!item || (variant && variant.inventory <= 0)) return;
+    const key = posCartKey(item.id, variant?.variant_id);
+    const maxStock = Number(variant?.inventory ?? item.inventory ?? 0);
+    if ((merchCart.get(key) || 0) >= maxStock) {
+        showToast('The cart already contains all available stock.', true);
+        return;
+    }
+    merchCart.set(key, (merchCart.get(key) || 0) + 1);
+    posCartMeta.set(key, { addons: addonIds, note });
+    renderMerchCart();
+}
+
+function lookupPosMember() {
+    const query = document.getElementById('pos-member-buyer').value.trim().toLowerCase();
+    posMember = members.find((member) =>
+        member.custom_id?.toLowerCase() === query ||
+        member.nfc_uid?.toLowerCase() === query ||
+        `${member.name} ${member.custom_id || ''}`.toLowerCase().includes(query)
+    ) || null;
+    document.getElementById('pos-member-status').textContent = posMember
+        ? `${posMember.name} · ${posMember.points || 0} loyalty points`
+        : query ? 'Member not found.' : 'Optional · purchases can earn loyalty points.';
+}
+
+function getPosCartPayload() {
+    return [...merchCart].map(([key, quantity]) => {
+        const { item, variant } = posCartItemDetails(key);
+        const meta = posCartMeta.get(key) || {};
+        return {
+            product_id: item.id,
+            variant_id: variant?.variant_id || null,
+            variant: variant?.label || 'Standard',
+            quantity,
+            addons: meta.addons || [],
+            note: meta.note || ''
+        };
+    });
+}
+
+function generatePosOrderCode() {
+    const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return `ORD-${date}-${crypto.randomInt(1000, 10000)}`;
+}
+
+function applyLocalPosStock(items, direction) {
+    for (const line of items) {
+        const item = merchItems.find((row) => Number(row.id) === Number(line.product_id));
+        if (!item) continue;
+        const variant = item.variants.find((row) => String(row.variant_id) === String(line.variant_id));
+        if (variant) variant.inventory = Math.max(0, variant.inventory + direction * Number(line.quantity));
+        else item.inventory = Math.max(0, Number(item.inventory || 0) + direction * Number(line.quantity));
+        if (item.bundle_components?.length && direction < 0) {
+            item.bundle_components.forEach((component) => {
+                const linked = merchItems.find((row) => Number(row.id) === Number(component.product_id));
+                const linkedVariant = linked?.variants.find((row) => String(row.variant_id) === String(component.variant_id));
+                if (linkedVariant) linkedVariant.inventory = Math.max(0, linkedVariant.inventory - Number(component.qty) * line.quantity);
+                else if (linked) linked.inventory = Math.max(0, Number(linked.inventory || 0) - Number(component.qty) * line.quantity);
+            });
+        }
+    }
+}
+
+async function startOnlineCheckout(order) {
+    const result = await api('/api/paymongo/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ order_code: order.order_code, amount_cents: order.total_cents })
+    });
+    if (!result.checkout_url) throw new Error('PayMongo did not return a checkout link.');
+    window.open(result.checkout_url, '_blank', 'noopener,noreferrer');
+}
+
+async function processPosCheckout() {
+    if (!merchCart.size) return showToast('Add merchandise before checkout.', true);
+    const method = document.getElementById('pos-payment-method').value;
+    const subtotal = posCartSubtotal();
+    const discount = posDiscountCents(subtotal);
+    const total = subtotal - discount;
+    const tendered = Math.round(Number(document.getElementById('pos-cash-tendered').value || 0) * 100);
+    if (method === 'cash' && tendered < total) return showToast('Cash tendered is less than the total due.', true);
+    if (method === 'gcash' && !document.getElementById('pos-reference-number').value.trim()) {
+        return showToast('Enter the manual GCash / Maya reference.', true);
+    }
+    const items = getPosCartPayload();
+    const order = {
+        id: `local-${crypto.randomUUID()}`,
+        order_code: generatePosOrderCode(),
+        buyer_type: posMember ? 'member' : 'walk-in',
+        buyer_id: posMember?.custom_id || null,
+        buyer_name: posMember?.name || 'Walk-in',
+        items,
+        subtotal_cents: subtotal,
+        discount_cents: discount,
+        discount_percent: document.getElementById('pos-discount-type').value === 'percent'
+            ? Number(document.getElementById('pos-discount').value || 0) : 0,
+        discount_reason: document.getElementById('pos-discount-reason').value,
+        total_cents: total,
+        payment_method: method,
+        payment_channel: method,
+        amount_paid_cents: method === 'cash' ? tendered : total,
+        change_cents: method === 'cash' ? Math.max(0, tendered - total) : 0,
+        reference_number: document.getElementById('pos-reference-number').value.trim() || null,
+        cashier_id: authenticatedStaff?.custom_id || '',
+        cashier_name: authenticatedStaff?.name || '',
+        created_at: new Date().toISOString(),
+        status: method === 'online' ? 'pending_online' : 'completed',
+        points_awarded: posMember && document.getElementById('pos-award-points').checked ? Math.floor(total / 10000) : 0
+    };
+    const queueEntry = {
+        id: order.id,
+        kind: 'sale',
+        createdAt: order.created_at,
+        status: navigator.onLine ? 'pending' : 'pending',
+        attempts: 0,
+        payload: {
+            buyer_type: order.buyer_type,
+            buyer_id: order.buyer_id,
+            buyer_name: order.buyer_name,
+            items,
+            discount_percent: order.discount_percent,
+            discount_cents: discount,
+            discount_reason: order.discount_reason,
+            payment_method: method,
+            reference_number: order.reference_number,
+            amount_paid_cents: order.amount_paid_cents,
+            award_points: Boolean(order.points_awarded),
+            client_order_code: order.order_code
+        },
+        order
+    };
+    applyLocalPosStock(items, -1);
+    posOrders.unshift(order);
+    await window.offlineStore.putPosQueue(queueEntry);
+    merchCart.clear();
+    posCartMeta.clear();
+    document.getElementById('pos-cash-tendered').value = '';
+    document.getElementById('pos-reference-number').value = '';
+    document.getElementById('pos-discount').value = '0';
+    renderMerch();
+    showPosReceipt(order);
+    showToast(`${order.order_code} recorded${navigator.onLine ? ' · syncing' : ' offline'}.`);
+    if (method === 'online') {
+        try {
+            await startOnlineCheckout(order);
+        } catch (error) {
+            showToast(`${error.message} The sale remains queued.`, true);
+        }
+    }
+    if (navigator.onLine) await syncPosQueue();
+}
+
+async function syncPosQueue() {
+    if (!navigator.onLine || syncInProgress) return;
+    syncInProgress = true;
+    try {
+        const queue = await window.offlineStore.listPosQueue();
+        for (const entry of queue) {
+            try {
+                const result = await api('/api/pos/orders', {
+                    method: 'POST',
+                    body: JSON.stringify(entry.payload)
+                });
+                const local = posOrders.find((order) => order.id === entry.id);
+                if (local) Object.assign(local, result, { id: entry.id, status: 'completed' });
+                await window.offlineStore.removePosQueue(entry.id);
+            } catch (error) {
+                entry.status = 'failed';
+                entry.error = error.message;
+                entry.attempts = Number(entry.attempts || 0) + 1;
+                await window.offlineStore.putPosQueue(entry);
+            }
+        }
+        renderPosOrders(posOrders);
+        renderPosReports();
+        updatePosSyncBadge();
+    } finally {
+        syncInProgress = false;
+    }
+}
+
+async function updatePosSyncBadge() {
+    const queue = await window.offlineStore.listPosQueue();
+    const pending = queue.filter((entry) => entry.status !== 'failed').length;
+    const failed = queue.filter((entry) => entry.status === 'failed').length;
+    const badge = document.getElementById('pos-sync-badge');
+    badge.textContent = !navigator.onLine ? `OFFLINE · ${pending} QUEUED` : failed ? `${failed} SYNC FAILED` : pending ? `${pending} SYNCING` : 'ONLINE';
+    badge.classList.toggle('pos-status-voided', !navigator.onLine || failed > 0);
+}
+
+function renderInventoryManager() {
+    const container = document.getElementById('inventory-list');
+    const lowItems = merchItems.filter((item) => posProductStock(item) <= item.low_stock_threshold);
+    const banner = document.getElementById('pos-inventory-banner');
+    banner.classList.toggle('hidden', !lowItems.length);
+    banner.textContent = lowItems.length ? `${lowItems.length} product${lowItems.length === 1 ? '' : 's'} require attention: ${lowItems.map((item) => item.name).join(', ')}` : '';
+    container.innerHTML = merchItems.length ? `<table><thead><tr><th>PRODUCT / SKU</th><th>CATEGORY</th><th>VARIANTS / STOCK</th><th>PRICE / COST</th><th>STATUS</th><th>ACTION</th></tr></thead><tbody>${merchItems.map((item) => {
+        const stock = posStockLabel(item);
+        const variants = item.variants.length ? item.variants.map((variant) =>
+            `<span class="pos-variant-stock ${variant.inventory <= 0 ? 'out' : variant.inventory <= item.low_stock_threshold ? 'low' : ''}">${escapeHtml(variant.label)} · ${variant.inventory}</span>`
+        ).join('') : `<span class="pos-variant-stock">${item.inventory || 0}</span>`;
+        return `<tr><td><strong>${escapeHtml(item.name)}</strong><small class="table-subtext">${escapeHtml(item.sku)}</small></td><td>${escapeHtml(item.category)}</td><td>${variants}</td><td>${formatMerchPrice(item.base_price)}<small class="table-subtext">Cost ${formatMerchPrice(item.cost_price)}</small></td><td><span class="pos-status ${stock.className}">${escapeHtml(stock.label)}</span></td><td><div class="pos-inventory-actions">${posCanManage() ? `<button class="button button-secondary" type="button" data-pos-edit="${item.id}">Edit</button>` : ''}${item.variants.map((variant) => `<button class="button button-quiet" type="button" data-pos-stock="${item.id}" data-pos-variant="${escapeHtml(variant.variant_id)}">Adjust ${escapeHtml(variant.label)}</button>`).join('')}</div></td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="empty-state">No products in the catalog yet.</div>';
+}
+
+function openPosProductEditor(item = null) {
+    if (!posCanManage()) return showToast('You are not authorized to edit POS inventory.', true);
+    document.getElementById('merch-item-id').value = item?.id || '';
+    document.getElementById('merch-sku').value = item?.sku || '';
+    document.getElementById('merch-name').value = item?.name || '';
+    document.getElementById('merch-category').value = item?.category || 'Apparel';
+    document.getElementById('merch-price').value = item ? (item.base_price / 100).toFixed(2) : '';
+    document.getElementById('merch-cost-price').value = item ? (item.cost_price / 100).toFixed(2) : '0';
+    document.getElementById('merch-low-stock').value = item?.low_stock_threshold ?? 5;
+    document.getElementById('merch-has-variants').checked = item?.has_variants !== false;
+    document.getElementById('merch-description').value = item?.description || '';
+    document.getElementById('merch-active').checked = item ? item.is_active !== false : true;
+    setMerchVariantRows(item?.variants || [{ variant_id: '', sku: '', label: 'Standard', price_override: null, inventory: 0 }]);
+    setMerchAddonRows(item?.addons || []);
+    setMerchBundleRows(item?.bundle_components || []);
+    document.getElementById('pos-product-dialog').showModal();
+}
+
+function addMerchVariantRow(variant = {}) {
+    const row = document.createElement('div');
+    row.className = 'merch-variant-row pos-extended-row';
+    row.innerHTML = `<input class="field merch-variant-id" type="hidden" value="${escapeHtml(variant.variant_id || '')}">
+        <input class="field merch-variant-sku" maxlength="60" required placeholder="SKU" value="${escapeHtml(variant.sku || '')}">
+        <input class="field merch-variant-name" maxlength="60" required placeholder="Label" value="${escapeHtml(variant.label || '')}">
+        <input class="field merch-variant-price" type="number" min="0" step="0.01" placeholder="Price override" value="${variant.price_override == null ? '' : Number(variant.price_override) / 100}">
+        <input class="field merch-variant-stock" type="number" min="0" step="1" required value="${Number(variant.inventory || 0)}">
+        <button class="button button-quiet merch-remove-variant" type="button">Remove</button>`;
+    row.querySelector('.merch-remove-variant').addEventListener('click', () => row.remove());
+    document.getElementById('merch-variants-editor').appendChild(row);
+}
+
+function setMerchVariantRows(variants) {
+    document.getElementById('merch-variants-editor').replaceChildren();
+    (variants.length ? variants : [{ label: 'Standard', inventory: 0 }]).forEach(addMerchVariantRow);
+}
+
+function readMerchVariantRows() {
+    return [...document.querySelectorAll('#merch-variants-editor .merch-variant-row')].map((row) => ({
+        variant_id: row.querySelector('.merch-variant-id').value || undefined,
+        sku: row.querySelector('.merch-variant-sku').value.trim(),
+        label: row.querySelector('.merch-variant-name').value.trim(),
+        price_override: row.querySelector('.merch-variant-price').value === '' ? null : Math.round(Number(row.querySelector('.merch-variant-price').value) * 100),
+        inventory: Number(row.querySelector('.merch-variant-stock').value)
+    }));
+}
+
+function addMerchAddonRow(addon = {}) {
+    const row = document.createElement('div');
+    row.className = 'merch-variant-row pos-extended-row';
+    row.innerHTML = `<input class="field merch-addon-id" type="hidden" value="${escapeHtml(addon.addon_id || '')}">
+        <input class="field merch-addon-label" maxlength="80" required placeholder="Add-on name" value="${escapeHtml(addon.label || '')}">
+        <input class="field merch-addon-price" type="number" min="0" step="0.01" required placeholder="Price" value="${Number(addon.price_cents || 0) / 100}">
+        <button class="button button-quiet merch-remove-variant" type="button">Remove</button>`;
+    row.querySelector('.merch-remove-variant').addEventListener('click', () => row.remove());
+    document.getElementById('merch-addons-editor').appendChild(row);
+}
+
+function setMerchAddonRows(addons) {
+    document.getElementById('merch-addons-editor').replaceChildren();
+    addons.forEach(addMerchAddonRow);
+}
+
+function readMerchAddonRows() {
+    return [...document.querySelectorAll('#merch-addons-editor .merch-variant-row')].map((row) => ({
+        addon_id: row.querySelector('.merch-addon-id').value || undefined,
+        label: row.querySelector('.merch-addon-label').value.trim(),
+        price_cents: Math.round(Number(row.querySelector('.merch-addon-price').value) * 100)
+    }));
+}
+
+function addMerchBundleRow(component = {}) {
+    const row = document.createElement('div');
+    row.className = 'merch-variant-row pos-bundle-row';
+    const options = merchItems.map((item) => `<option value="${item.id}"${Number(component.product_id) === Number(item.id) ? ' selected' : ''}>${escapeHtml(item.name)}</option>`).join('');
+    row.innerHTML = `<select class="field merch-bundle-product">${options}</select>
+        <select class="field merch-bundle-variant"><option value="">Standard</option></select>
+        <input class="field merch-bundle-qty" type="number" min="1" step="1" value="${Number(component.qty || 1)}">
+        <button class="button button-quiet merch-remove-variant" type="button">Remove</button>`;
+    const productSelect = row.querySelector('.merch-bundle-product');
+    const variantSelect = row.querySelector('.merch-bundle-variant');
+    const updateVariants = () => {
+        const item = merchItems.find((rowItem) => Number(rowItem.id) === Number(productSelect.value));
+        variantSelect.innerHTML = item?.variants.length
+            ? item.variants.map((variant) => `<option value="${escapeHtml(variant.variant_id)}"${String(component.variant_id) === String(variant.variant_id) ? ' selected' : ''}>${escapeHtml(variant.label)}</option>`).join('')
+            : '<option value="">Standard</option>';
+    };
+    productSelect.addEventListener('change', updateVariants);
+    updateVariants();
+    row.querySelector('.merch-remove-variant').addEventListener('click', () => row.remove());
+    document.getElementById('merch-bundle-editor').appendChild(row);
+}
+
+function setMerchBundleRows(components) {
+    document.getElementById('merch-bundle-editor').replaceChildren();
+    components.forEach(addMerchBundleRow);
+}
+
+function readMerchBundleRows() {
+    return [...document.querySelectorAll('#merch-bundle-editor .pos-bundle-row')].map((row) => ({
+        product_id: Number(row.querySelector('.merch-bundle-product').value),
+        variant_id: row.querySelector('.merch-bundle-variant').value || null,
+        qty: Number(row.querySelector('.merch-bundle-qty').value)
+    }));
+}
+
+function openPosStockDialog(productId, variantId) {
+    const item = merchItems.find((row) => Number(row.id) === Number(productId));
+    const variant = item?.variants.find((row) => String(row.variant_id) === String(variantId));
+    if (!item) return;
+    document.getElementById('pos-stock-product-id').value = item.id;
+    document.getElementById('pos-stock-variant-id').value = variant?.variant_id || '';
+    document.getElementById('pos-stock-summary').textContent = `${item.name} · ${variant?.label || 'Standard'} · ${variant?.inventory ?? item.inventory ?? 0} in stock`;
+    document.getElementById('pos-stock-quantity').value = '1';
+    document.getElementById('pos-stock-dialog').showModal();
+}
+
+async function recordPosStockMovement() {
+    const productId = Number(document.getElementById('pos-stock-product-id').value);
+    const variantId = document.getElementById('pos-stock-variant-id').value || null;
+    const action = document.getElementById('pos-stock-action').value;
+    const quantity = Number(document.getElementById('pos-stock-quantity').value);
+    const reason = document.getElementById('pos-stock-reason').value;
+    const item = merchItems.find((row) => Number(row.id) === productId);
+    const variant = item?.variants.find((row) => String(row.variant_id) === String(variantId));
+    if (!item || !Number.isSafeInteger(quantity) || quantity < 1) return;
+    const delta = action === 'restock' ? quantity : -quantity;
+    if (variant) variant.inventory = Math.max(0, variant.inventory + delta);
+    else item.inventory = Math.max(0, Number(item.inventory || 0) + delta);
+    const movement = {
+        id: crypto.randomUUID(),
+        created_at: new Date().toISOString(),
+        product_id: item.id,
+        product_name: item.name,
+        sku: variant?.sku || item.sku,
+        variant: variant?.label || 'Standard',
+        movement_type: action,
+        quantity: delta,
+        reason,
+        actor_name: authenticatedStaff?.name || '',
+        actor_id: authenticatedStaff?.custom_id || ''
+    };
+    posMovements.unshift(movement);
+    try {
+        await api('/api/pos/movements', { method: 'POST', body: JSON.stringify(movement) });
+    } catch (error) {
+        showToast(`${error.message} Movement is retained locally.`, true);
+    }
+    document.getElementById('pos-stock-dialog').close();
+    renderMerch();
+    renderInventoryManager();
+    renderPosMovements();
+}
+
+async function loadPosMovements() {
+    try {
+        posMovements = await api('/api/pos/movements');
+    } catch (error) {
+        showToast(error.message, true);
+    }
+    renderPosMovements();
+}
+
+function renderPosMovements() {
+    const search = document.getElementById('pos-movement-search').value.trim().toLowerCase();
+    const type = document.getElementById('pos-movement-type').value;
+    const rows = posMovements.filter((movement) =>
+        (!type || movement.movement_type === type) &&
+        (!search || `${movement.product_name} ${movement.sku} ${movement.reason} ${movement.actor_name}`.toLowerCase().includes(search))
+    );
+    document.getElementById('pos-movement-body').innerHTML = rows.length ? rows.map((movement) => {
+        const quantity = Number(movement.quantity);
+        return `<tr><td>${escapeHtml(String(movement.created_at).replace('T', ' ').slice(0, 16))}</td><td><strong>${escapeHtml(movement.product_name)}</strong><small class="table-subtext">${escapeHtml(movement.sku)} · ${escapeHtml(movement.variant || 'Standard')}</small></td><td>${escapeHtml(movement.movement_type)}</td><td class="${quantity < 0 ? 'pos-movement-out' : 'pos-movement-in'}">${quantity > 0 ? '+' : ''}${quantity}</td><td>${escapeHtml(movement.reason)}</td><td>${escapeHtml(movement.actor_name)}<small class="table-subtext">${escapeHtml(movement.actor_id)}</small></td></tr>`;
+    }).join('') : '<tr><td class="empty-cell" colspan="6">No movements match this view.</td></tr>';
+}
+
+function posReportOrders() {
+    const now = new Date();
+    const start = new Date(now);
+    if (posReportRange === 'today') start.setHours(0, 0, 0, 0);
+    if (posReportRange === 'week') start.setDate(start.getDate() - 6);
+    return posOrders.filter((order) => order.status !== 'voided' && (posReportRange === 'all' || new Date(order.created_at) >= start));
+}
+
+function renderPosReports() {
+    const orders = posReportOrders();
+    const gross = orders.reduce((sum, order) => sum + Number(order.total_cents || 0), 0);
+    const discount = orders.reduce((sum, order) => sum + Number(order.discount_cents || 0), 0);
+    const cost = orders.reduce((sum, order) => sum + order.items.reduce((lineSum, item) => {
+        const product = merchItems.find((row) => Number(row.id) === Number(item.product_id));
+        return lineSum + Number(product?.cost_price || 0) * Number(item.quantity || 0);
+    }, 0), 0);
+    const itemCount = orders.reduce((sum, order) => sum + order.items.reduce((count, item) => count + Number(item.quantity || 0), 0), 0);
+    const cash = orders.filter((order) => order.payment_method === 'cash').reduce((sum, order) => sum + Number(order.amount_paid_cents || 0), 0);
+    const digital = orders.filter((order) => order.payment_method !== 'cash').reduce((sum, order) => sum + Number(order.amount_paid_cents || 0), 0);
+    document.getElementById('pos-report-gross').textContent = formatMerchPrice(gross);
+    document.getElementById('pos-report-net').textContent = formatMerchPrice(gross - discount);
+    document.getElementById('pos-report-profit').textContent = formatMerchPrice(gross - discount - cost);
+    document.getElementById('pos-report-items').textContent = itemCount.toLocaleString();
+    document.getElementById('pos-report-payments').textContent = `${formatMerchPrice(cash)} / ${formatMerchPrice(digital)}`;
+    const sellers = new Map();
+    orders.forEach((order) => order.items.forEach((item) => {
+        const current = sellers.get(item.product_id) || { name: item.product_name || item.variant, quantity: 0, net: 0 };
+        current.quantity += Number(item.quantity || 0);
+        current.net += Number(item.subtotal_cents || item.unit_price_cents || 0) * Number(item.quantity || 0);
+        sellers.set(item.product_id, current);
+    }));
+    document.getElementById('pos-best-sellers').innerHTML = [...sellers.values()].sort((a, b) => b.quantity - a.quantity).slice(0, 10).map((item) =>
+        `<tr><td><strong>${escapeHtml(item.name)}</strong></td><td>${item.quantity}</td><td>${formatMerchPrice(item.net)}</td></tr>`
+    ).join('') || '<tr><td class="empty-cell" colspan="3">No sales in this range.</td></tr>';
+    renderPosOrders(posOrders);
+}
+
+function renderPosOrders(orders) {
+    const search = document.getElementById('pos-order-search').value.trim().toLowerCase();
+    const status = document.getElementById('pos-order-filter').value;
+    const rows = orders.filter((order) =>
+        (!status || order.status === status || order.fulfillment_status === status) &&
+        (!search || `${order.order_code} ${order.buyer_name} ${order.cashier_name}`.toLowerCase().includes(search))
+    );
+    document.getElementById('pos-orders-body').innerHTML = rows.length ? rows.map((order) => {
+        const state = order.status || (order.voided_at ? 'voided' : 'completed');
+        const canVoid = posCanVoid() && state !== 'voided';
+        return `<tr><td><strong>${escapeHtml(order.order_code)}</strong><small class="table-subtext">${escapeHtml(String(order.created_at).slice(0, 16).replace('T', ' '))}</small></td>
+            <td>${escapeHtml(order.buyer_name)}<small class="table-subtext">${escapeHtml(order.buyer_id || 'Walk-in')}</small></td>
+            <td>${formatMerchPrice(order.total_cents)}</td><td>${escapeHtml(order.payment_channel || order.payment_method)}${order.reference_number ? `<small class="table-subtext">${escapeHtml(order.reference_number)}</small>` : ''}</td>
+            <td><span class="pos-status ${escapeHtml(state)}">${escapeHtml(state.replace('_', ' '))}</span></td>
+            <td><button class="button button-secondary" type="button" data-pos-receipt="${escapeHtml(order.id)}">Receipt</button>${canVoid ? `<button class="button button-delete" type="button" data-pos-void="${escapeHtml(order.id)}">Void</button>` : ''}</td></tr>`;
+    }).join('') : '<tr><td class="empty-cell" colspan="6">No orders match this view.</td></tr>';
+}
+
+function showPosReceipt(order) {
+    const items = order.items.map((item) => {
+        const product = merchItems.find((row) => Number(row.id) === Number(item.product_id));
+        const variant = product?.variants.find((row) => String(row.variant_id) === String(item.variant_id));
+        const addons = (item.addons || []).map((id) => product?.addons.find((addon) => String(addon.addon_id) === String(id))?.label).filter(Boolean);
+        return `<tr><td>${escapeHtml(product?.name || item.product_name || 'Item')}<small>${escapeHtml(variant?.label || item.variant || 'Standard')}${addons.length ? ` · ${escapeHtml(addons.join(', '))}` : ''}</small></td><td>${Number(item.quantity)}</td><td>${formatMerchPrice(item.unit_price_cents || posVariantPrice(product || {}, variant))}</td><td>${formatMerchPrice(item.subtotal_cents || Number(item.unit_price_cents || 0) * Number(item.quantity))}</td></tr>`;
+    }).join('');
+    document.getElementById('pos-receipt-content').innerHTML = `<article class="pos-receipt">
+        <header><p class="eyebrow">NU CEBU GAMING GUILD</p><h2>Purchase receipt</h2><strong class="pos-receipt-code">${escapeHtml(order.order_code)}</strong></header>
+        <dl class="pos-receipt-details"><div><dt>Timestamp</dt><dd>${escapeHtml(String(order.created_at).replace('T', ' ').slice(0, 19))}</dd></div><div><dt>Cashier</dt><dd>${escapeHtml(order.cashier_name)}</dd></div><div><dt>Buyer</dt><dd>${escapeHtml(order.buyer_name)}</dd></div></dl>
+        <div class="table-wrap"><table><thead><tr><th>ITEM</th><th>QTY</th><th>PRICE</th><th>AMOUNT</th></tr></thead><tbody>${items}</tbody></table></div>
+        <dl class="pos-receipt-totals"><div><dt>Subtotal</dt><dd>${formatMerchPrice(order.subtotal_cents)}</dd></div><div><dt>Discount · ${escapeHtml(order.discount_reason || '')}</dt><dd>−${formatMerchPrice(order.discount_cents)}</dd></div><div class="pos-receipt-grand-total"><dt>Total</dt><dd>${formatMerchPrice(order.total_cents)}</dd></div><div><dt>${escapeHtml(order.payment_method)}</dt><dd>${formatMerchPrice(order.amount_paid_cents)}</dd></div>${order.change_cents ? `<div><dt>Change given</dt><dd>${formatMerchPrice(order.change_cents)}</dd></div>` : ''}${order.reference_number ? `<div><dt>Reference</dt><dd>${escapeHtml(order.reference_number)}</dd></div>` : ''}</dl>
+        <p class="pos-receipt-thanks">Thank you for supporting NCGG.</p></article>`;
+    document.getElementById('pos-receipt-dialog').showModal();
+}
+
+async function voidPosOrder(orderId, reason) {
+    if (!posCanVoid()) return showToast('Only Executive, Treasurer, or Admin roles can void sales.', true);
+    const order = posOrders.find((row) => String(row.id) === String(orderId));
+    if (!order || order.status === 'voided') return;
+    if (order.id.startsWith('local-')) {
+        order.status = 'voided';
+        order.void_reason = reason;
+        order.voided_at = new Date().toISOString();
+        applyLocalPosStock(order.items, 1);
+        posMovements.unshift({
+            id: crypto.randomUUID(), created_at: order.voided_at, product_name: 'Multiple products',
+            sku: 'VOID', variant: 'Sale', movement_type: 'void', quantity: order.items.reduce((sum, item) => sum + Number(item.quantity), 0),
+            reason, actor_name: authenticatedStaff?.name || '', actor_id: authenticatedStaff?.custom_id || ''
+        });
+    } else {
+        await api(`/api/pos/orders/${orderId}/void`, { method: 'POST', body: JSON.stringify({ reason }) });
+        order.status = 'voided';
+        order.void_reason = reason;
+        order.voided_at = new Date().toISOString();
+    }
+    renderMerch();
+    renderInventoryManager();
+    renderPosReports();
+    renderPosMovements();
+    showToast(`Order ${order.order_code} voided and stock restored.`);
+}
+
+function exportPosCsv() {
+    const orders = posReportOrders();
+    const rows = [['Order', 'Timestamp', 'Buyer', 'Payment', 'Status', 'Gross', 'Discount', 'Net', 'Items']];
+    orders.forEach((order) => rows.push([
+        order.order_code, order.created_at, order.buyer_name, order.payment_method, order.status || 'completed',
+        (order.total_cents / 100).toFixed(2), (order.discount_cents / 100).toFixed(2),
+        ((order.total_cents - order.discount_cents) / 100).toFixed(2),
+        order.items.reduce((sum, item) => sum + Number(item.quantity), 0)
+    ]));
+    const csv = rows.map((row) => row.map((value) => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ncgg-pos-${posReportRange}-${getGuildDateString()}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+}
+
+async function loadMerch() {
+    merchItems = normalizePosProducts(await api('/api/merch'));
+    renderMerch();
+    renderInventoryManager();
+    renderPosMemberOptions();
+}
+
+function renderPosMemberOptions() {
+    const input = document.getElementById('pos-member-buyer');
+    if (input && posMember) input.value = posMember.custom_id || posMember.nfc_uid || '';
+}
+
+async function loadPosOrders() {
+    try {
+        const orders = await api('/api/pos/orders');
+        posOrders = orders.map((order) => ({
+            ...order,
+            status: order.status || (order.voided_at ? 'voided' : 'completed'),
+            items: (order.items || []).map((item) => ({
+                ...item,
+                product_id: item.product_id || item.item_id,
+                product_name: item.product_name,
+                variant_id: item.variant_id || null,
+                variant: item.variant,
+                subtotal_cents: item.subtotal_cents,
+                unit_price_cents: item.unit_price_cents
+            }))
+        }));
+    } catch (error) {
+        if (!isNetworkError(error)) throw error;
+    }
+    renderPosOrders(posOrders);
+}
+
+document.querySelectorAll('[data-pos-tab]').forEach((button) => {
+    button.addEventListener('click', () => {
+        if (button.dataset.posTab === 'inventory' && !posCanManage()) {
+            showToast('Inventory management is restricted to authorized POS roles.', true);
+            return;
+        }
+        void setPosTab(button.dataset.posTab).catch((error) => showToast(error.message, true));
+    });
 });
-document.getElementById('pos-summary-clear').addEventListener('click', () => {
-    document.getElementById('pos-summary-start-date').value = '';
-    document.getElementById('pos-summary-end-date').value = '';
-    document.getElementById('pos-summary-buyer-type').value = '';
-    void loadPosAdminSummary().catch((error) => showToast(error.message, true));
+
+document.getElementById('pos-category-chips').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-pos-category]');
+    if (!button) return;
+    posSelectedCategory = button.dataset.posCategory === 'All' ? '' : button.dataset.posCategory;
+    if (posSelectedCategory === 'Bundles') posSelectedCategory = 'Event Bundles';
+    document.getElementById('merch-category-filter').value = posSelectedCategory;
+    renderMerch();
 });
+
+document.getElementById('merch-list').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-pos-option]');
+    if (!button) return;
+    const item = merchItems.find((row) => Number(row.id) === Number(button.dataset.posOption));
+    if (!item) return;
+    if (item.variants.length || item.addons.length) openPosVariantDialog(item.id);
+    else addPosItemToCart(item.id, null);
+});
+
+document.getElementById('pos-variant-form').addEventListener('change', updatePosOptionTotal);
+document.getElementById('pos-variant-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const itemId = Number(document.getElementById('pos-variant-product-id').value);
+    const item = merchItems.find((row) => Number(row.id) === itemId);
+    const variantId = document.querySelector('#pos-variant-form input[name="variant"]:checked')?.value || null;
+    const variant = item?.variants.find((row) => String(row.variant_id) === String(variantId));
+    if (item?.variants.length && !variant) {
+        showToast('Choose an available variant.', true);
+        return;
+    }
+    const addons = [...document.querySelectorAll('#pos-variant-form input[name="addon"]:checked')].map((input) => input.value);
+    addPosItemToCart(itemId, variantId, addons, document.getElementById('pos-item-note').value.trim());
+    document.getElementById('pos-variant-dialog').close();
+});
+document.getElementById('pos-variant-close').addEventListener('click', () => document.getElementById('pos-variant-dialog').close());
+
+document.getElementById('pos-cart-items').addEventListener('click', (event) => {
+    if (document.querySelector('[data-pos-panel="reports"]')) return;
+    const remove = event.target.closest('[data-cart-remove]');
+    const change = event.target.closest('[data-cart-change]');
+    if (remove) {
+        merchCart.delete(remove.dataset.cartRemove);
+        posCartMeta.delete(remove.dataset.cartRemove);
+        renderMerchCart();
+        return;
+    }
+    if (!change) return;
+    const key = change.dataset.cartChange;
+    const next = (merchCart.get(key) || 0) + Number(change.dataset.quantityDelta);
+    if (next <= 0) {
+        merchCart.delete(key);
+        posCartMeta.delete(key);
+    } else {
+        const { item, variant } = posCartItemDetails(key);
+        merchCart.set(key, Math.min(next, Number(variant?.inventory ?? item?.inventory ?? 0)));
+    }
+    renderMerchCart();
+});
+document.getElementById('pos-cart-items').addEventListener('input', (event) => {
+    const input = event.target.closest('[data-cart-note]');
+    if (!input) return;
+    const meta = posCartMeta.get(input.dataset.cartNote) || {};
+    meta.note = input.value;
+    posCartMeta.set(input.dataset.cartNote, meta);
+});
+
+document.getElementById('pos-member-lookup').addEventListener('click', lookupPosMember);
+document.getElementById('pos-member-buyer').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+        event.preventDefault();
+        lookupPosMember();
+    }
+});
+document.getElementById('pos-discount').addEventListener('input', renderMerchCart);
+document.getElementById('pos-discount-type').addEventListener('change', renderMerchCart);
+document.getElementById('pos-payment-method').addEventListener('change', () => renderPosPaymentControls());
+document.getElementById('pos-cash-tendered').addEventListener('input', () => renderPosPaymentControls());
+document.querySelectorAll('[data-tender]').forEach((button) => button.addEventListener('click', () => {
+    const total = posCartSubtotal() - posDiscountCents(posCartSubtotal());
+    document.getElementById('pos-cash-tendered').value = button.dataset.tender === 'exact'
+        ? (total / 100).toFixed(2)
+        : button.dataset.tender;
+    renderPosPaymentControls();
+}));
+document.getElementById('pos-clear-cart').addEventListener('click', () => {
+    merchCart.clear();
+    posCartMeta.clear();
+    renderMerchCart();
+});
+document.getElementById('mobile-pos-cart-bar').addEventListener('click', () => document.querySelector('.pos-cart').scrollIntoView({ behavior: 'smooth' }));
+
+document.getElementById('merch-add-product-button').addEventListener('click', () => openPosProductEditor());
+document.getElementById('merch-add-variant').addEventListener('click', () => addMerchVariantRow({ label: 'New variant', inventory: 0 }));
+document.getElementById('merch-add-addon').addEventListener('click', () => addMerchAddonRow({ label: 'New add-on', price_cents: 0 }));
+document.getElementById('merch-add-bundle-component').addEventListener('click', () => addMerchBundleRow({ product_id: merchItems[0]?.id, qty: 1 }));
+document.getElementById('pos-product-close').addEventListener('click', () => document.getElementById('pos-product-dialog').close());
+document.getElementById('merch-cancel-edit').addEventListener('click', () => document.getElementById('pos-product-dialog').close());
+document.getElementById('form-merch').addEventListener('submit', async (event) => {
+    event.preventEvent?.();
+    event.preventDefault();
+    if (!posCanManage()) return showToast('You are not authorized to edit inventory.', true);
+    const variants = readMerchVariantRows();
+    const addons = readMerchAddonRows();
+    const bundleComponents = readMerchBundleRows();
+    if (!variants.every((variant) => variant.sku && variant.label && Number.isSafeInteger(variant.inventory) && variant.inventory >= 0)) {
+        return showToast('Enter a SKU, label, and valid stock for every variant.', true);
+    }
+    const payload = {
+        sku: document.getElementById('merch-sku').value.trim(),
+        name: document.getElementById('merch-name').value.trim(),
+        category: document.getElementById('merch-category').value,
+        price_cents: Math.round(Number(document.getElementById('merch-price').value) * 100),
+        cost_price_cents: Math.round(Number(document.getElementById('merch-cost-price').value) * 100),
+        low_stock_threshold: Number(document.getElementById('merch-low-stock').value),
+        has_variants: document.getElementById('merch-has-variants').checked,
+        description: document.getElementById('merch-description').value.trim(),
+        is_active: document.getElementById('merch-active').checked,
+        variants,
+        addons,
+        bundle_components: bundleComponents
+    };
+    const file = document.getElementById('merch-image').files[0];
+    if (file) {
+        if (file.size > 5 * 1024 * 1024) return showToast('Images must be 5 MB or smaller.', true);
+        payload.image_type = file.type;
+        payload.image_filename = file.name;
+        payload.image_data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(new Error('Could not read the selected image.'));
+            reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
+            reader.readAsDataURL(file);
+        });
+    }
+    payload.remove_image = document.getElementById('merch-remove-image').checked;
+    const itemId = document.getElementById('merch-item-id').value;
+    try {
+        await api(itemId ? `/api/merch/${itemId}` : '/api/merch', {
+            method: itemId ? 'PATCH' : 'POST',
+            body: JSON.stringify(payload)
+        });
+        document.getElementById('pos-product-dialog').close();
+        await loadMerch();
+        showToast(itemId ? 'Product updated.' : 'Product added.');
+    } catch (error) {
+        showToast(error.message, true);
+    }
+});
+
+document.getElementById('inventory-list').addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-pos-edit]');
+    const stock = event.target.closest('[data-pos-stock]');
+    if (edit) openPosProductEditor(merchItems.find((item) => Number(item.id) === Number(edit.dataset.posEdit)));
+    if (stock) openPosStockDialog(stock.dataset.posStock, stock.dataset.posVariant);
+});
+document.getElementById('pos-stock-close').addEventListener('click', () => document.getElementById('pos-stock-dialog').close());
+document.getElementById('pos-stock-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    void recordPosStockMovement();
+});
+
+document.getElementById('pos-movement-search').addEventListener('input', renderPosMovements);
+document.getElementById('pos-movement-type').addEventListener('change', renderPosMovements);
+document.getElementById('pos-movement-refresh').addEventListener('click', () => void loadPosMovements());
+document.getElementById('pos-order-search').addEventListener('input', () => renderPosOrders(posOrders));
+document.getElementById('pos-order-filter').addEventListener('change', () => renderPosOrders(posOrders));
+document.querySelectorAll('[data-report-range]').forEach((button) => button.addEventListener('click', () => {
+    posReportRange = button.dataset.reportRange;
+    document.querySelectorAll('[data-report-range]').forEach((item) => item.classList.toggle('active', item === button));
+    renderPosReports();
+}));
+document.getElementById('pos-export-csv').addEventListener('click', exportPosCsv);
+
+document.getElementById('pos-orders-body').addEventListener('click', (event) => {
+    const receipt = event.target.closest('[data-pos-receipt]');
+    const voidButton = event.target.closest('[data-pos-void]');
+    if (receipt) {
+        const order = posOrders.find((row) => String(row.id) === receipt.dataset.posReceipt);
+        if (order) showPosReceipt(order);
+    }
+    if (voidButton) {
+        const order = posOrders.find((row) => String(row.id) === voidButton.dataset.posVoid);
+        if (!order) return;
+        const reason = window.prompt(`Void ${order.order_code}. Enter a reason:`);
+        if (reason?.trim()) void voidPosOrder(order.id, reason.trim());
+    }
+});
+
+window.addEventListener('online', () => {
+    updatePosSyncBadge();
+    void syncPosQueue();
+});
+window.addEventListener('offline', updatePosSyncBadge);
+void updatePosSyncBadge();
 
 function renderMembers() {
     const term = document.getElementById('search-member').value.trim().toLowerCase();
@@ -2638,11 +3698,11 @@ function setView(role) {
     document.querySelectorAll('.pos-transactor-only').forEach((element) => element.classList.toggle('hidden', !canTransactWithPos));
     document.querySelectorAll('.executive-only').forEach((element) => element.classList.toggle('hidden', !['executive', 'admin'].includes(role)));
     document.querySelectorAll('.admin-only').forEach((element) => element.classList.toggle('hidden', role !== 'admin'));
+    document.querySelectorAll('.pos-manager-only').forEach((element) => element.classList.toggle('hidden', !posCanManage()));
     document.querySelectorAll('.task-staff-only').forEach((element) => element.classList.toggle('hidden', !isOfficer));
     renderTaskEventOptions();
     document.querySelectorAll('.signed-in-only').forEach((element) => element.classList.toggle('hidden', !authenticatedStaff));
     document.getElementById('profile-quest-panel').classList.toggle('hidden', !authenticatedStaff);
-    document.getElementById('merch-admin-panel').classList.toggle('hidden', role !== 'admin');
     renderPosMemberOptions();
     document.querySelectorAll('#member-role option').forEach((option) => {
         option.disabled = isOfficer && !['executive', 'admin'].includes(role) && option.value !== 'Member';
@@ -3085,13 +4145,13 @@ document.querySelectorAll('.attendance-report-event-select').forEach((select) =>
 
 document.getElementById('form-merch').addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!document.getElementById('merch-admin-panel')) return;
     const itemId = document.getElementById('merch-item-id').value;
-    const variants = document.getElementById('merch-variants').value.trim().split(/\r?\n/).filter(Boolean).map((line) => {
-        const match = line.match(/^\s*(.{1,60}?)\s*[:=]\s*(\d+)\s*$/);
-        return match ? { variant: match[1].trim(), inventory: Number(match[2]) } : null;
-    });
-    if (!variants.length || variants.some((variant) => !variant)) {
-        showToast('Enter variant stock one per line, for example “M: 12”.', true);
+    const variants = readMerchVariantRows();
+    if (!variants.length || variants.some((variant) =>
+        !variant.variant || variant.variant.length > 60 ||
+        !Number.isSafeInteger(variant.inventory) || variant.inventory < 0)) {
+        showToast('Enter a valid name and stock quantity for every variant.', true);
         return;
     }
     const payload = {
@@ -3127,6 +4187,7 @@ document.getElementById('form-merch').addEventListener('submit', async (event) =
         });
         event.target.reset();
         document.getElementById('merch-item-id').value = '';
+        setMerchVariantRows([{ variant: 'Standard', inventory: 0 }]);
         document.getElementById('merch-cancel-edit').classList.add('hidden');
         document.getElementById('merch-remove-image-wrap').classList.add('hidden');
         document.getElementById('merch-image-preview').classList.add('hidden');
@@ -3144,8 +4205,10 @@ document.getElementById('form-merch').addEventListener('submit', async (event) =
 });
 
 document.getElementById('merch-cancel-edit').addEventListener('click', () => {
+    if (!document.getElementById('merch-admin-panel')) return;
     document.getElementById('form-merch').reset();
     document.getElementById('merch-item-id').value = '';
+    setMerchVariantRows([{ variant: 'Standard', inventory: 0 }]);
     document.getElementById('merch-cancel-edit').classList.add('hidden');
     document.getElementById('merch-remove-image-wrap').classList.add('hidden');
     document.getElementById('merch-image-preview').classList.add('hidden');
@@ -3153,24 +4216,30 @@ document.getElementById('merch-cancel-edit').addEventListener('click', () => {
 });
 
 document.getElementById('merch-add-variant').addEventListener('click', () => {
-    const textarea = document.getElementById('merch-variants');
-    const lines = textarea.value.trim().split(/\r?\n/).filter(Boolean);
-    const existingNames = new Set(lines.map((line) => line.split(/[:=]/, 1)[0].trim().toLocaleLowerCase()));
+    if (!document.getElementById('merch-admin-panel')) {
+        addMerchVariantRow({ label: 'New variant', inventory: 0 });
+        return;
+    }
+    const existingNames = new Set(readMerchVariantRows().map((variant) => variant.variant.toLocaleLowerCase()));
     let name = 'New variant';
     let suffix = 2;
     while (existingNames.has(name.toLocaleLowerCase())) name = `New variant ${suffix++}`;
-    const nextValue = `${lines.length ? `${lines.join('\n')}\n` : ''}${name}: 0`;
-    textarea.value = nextValue;
-    textarea.focus();
-    const start = nextValue.lastIndexOf(name);
-    textarea.setSelectionRange(start, start + name.length);
+    addMerchVariantRow(name, 0);
+    const rows = document.querySelectorAll('#merch-variants-editor .merch-variant-name');
+    const nameInput = rows[rows.length - 1];
+    nameInput.focus();
+    nameInput.select();
 });
 
 document.getElementById('merch-add-product-button').addEventListener('click', () => {
+    if (!document.getElementById('merch-admin-panel')) {
+        openPosProductEditor();
+        return;
+    }
     void setPosTab('inventory').catch((error) => showToast(error.message, true));
     document.getElementById('form-merch').reset();
     document.getElementById('merch-item-id').value = '';
-    document.getElementById('merch-variants').value = 'Standard: 0';
+    setMerchVariantRows([{ variant: 'Standard', inventory: 0 }]);
     document.getElementById('merch-cancel-edit').classList.add('hidden');
     document.getElementById('merch-remove-image-wrap').classList.add('hidden');
     document.getElementById('merch-image-preview').classList.add('hidden');
@@ -3205,117 +4274,10 @@ document.getElementById('merch-search').addEventListener('input', () => renderMe
 document.getElementById('merch-stock-filter').addEventListener('change', () => renderMerch());
 document.getElementById('merch-category-filter').addEventListener('change', () => renderMerch());
 document.getElementById('pos-discount').addEventListener('input', () => renderMerchCart());
-document.getElementById('pos-amount-paid').addEventListener('input', () => renderPosPaymentControls(
-    Math.round(Number(document.getElementById('pos-cart-subtotal').textContent.replace(/[^\d.]/g, '')) * 100)
-));
-document.getElementById('pos-buyer-type').addEventListener('change', () => renderPosPaymentControls(
-    Array.from(merchCart, ([key, quantity]) => {
-        const id = Number(key.slice(0, key.indexOf('::')));
-        const item = merchItems.find((row) => Number(row.id) === id);
-        return (Number(item?.price_cents) || 0) * quantity;
-    }).reduce((sum, amount) => sum + amount, 0)
-));
-document.getElementById('pos-member-buyer').addEventListener('change', () => renderPosPaymentControls(
-    Array.from(merchCart, ([key, quantity]) => {
-        const item = merchItems.find((row) => Number(row.id) === Number(key.slice(0, key.indexOf('::'))));
-        return (Number(item?.price_cents) || 0) * quantity;
-    }).reduce((sum, amount) => sum + amount, 0)
-));
-document.getElementById('pos-payment-method').addEventListener('change', () => renderPosPaymentControls(
-    Array.from(merchCart, ([key, quantity]) => {
-        const item = merchItems.find((row) => Number(row.id) === Number(key.slice(0, key.indexOf('::'))));
-        return (Number(item?.price_cents) || 0) * quantity;
-    }).reduce((sum, amount) => sum + amount, 0)
-));
 document.getElementById('pos-checkout').addEventListener('click', () => void processPosCheckout());
 document.getElementById('pos-receipt-print').addEventListener('click', () => window.print());
 document.getElementById('pos-receipt-close').addEventListener('click', () => {
     document.getElementById('pos-receipt-dialog').close();
-});
-document.getElementById('pos-clear-cart').addEventListener('click', () => {
-    merchCart.clear();
-    renderMerch();
-});
-
-document.getElementById('pos-cart-items').addEventListener('click', (event) => {
-    const changeButton = event.target.closest('[data-cart-change]');
-    const removeButton = event.target.closest('[data-cart-remove]');
-    if (removeButton) {
-        merchCart.delete(removeButton.dataset.cartRemove);
-        renderMerch();
-        return;
-    }
-    if (!changeButton) return;
-    const cartKey = changeButton.dataset.cartChange;
-    const itemId = Number(cartKey.slice(0, cartKey.indexOf('::')));
-    const variantName = cartKey.slice(cartKey.indexOf('::') + 2);
-    const item = merchItems.find((row) => Number(row.id) === itemId);
-    const variant = item?.variants?.find((row) => row.variant === variantName);
-    if (!item || !variant) {
-        merchCart.delete(cartKey);
-        renderMerch();
-        return;
-    }
-    const nextQuantity = (merchCart.get(cartKey) || 0) + Number(changeButton.dataset.quantityDelta);
-    if (nextQuantity < 1) merchCart.delete(cartKey);
-    else merchCart.set(cartKey, Math.min(nextQuantity, Number(variant.inventory)));
-    renderMerch();
-});
-
-document.getElementById('merch-list').addEventListener('click', async (event) => {
-    const addButton = event.target.closest('[data-add-to-cart]');
-    const editButton = event.target.closest('[data-edit-merch]');
-    const deleteButton = event.target.closest('[data-delete-merch]');
-    if (addButton) {
-        const item = merchItems.find((row) => Number(row.id) === Number(addButton.dataset.addToCart));
-        const variantName = event.currentTarget.querySelector(`[data-product-variant="${Number(addButton.dataset.addToCart)}"]`).value;
-        const variant = item?.variants?.find((row) => row.variant === variantName);
-        if (!item || !variant || Number(variant.inventory) < 1) return;
-        const cartKey = `${Number(item.id)}::${variantName}`;
-        const currentQuantity = merchCart.get(cartKey) || 0;
-        if (currentQuantity >= Number(variant.inventory)) {
-            showToast('The order preview cannot exceed the available stock.', true);
-            return;
-        }
-        merchCart.set(cartKey, currentQuantity + 1);
-        renderMerch();
-    } else if (editButton) {
-        const item = merchItems.find((row) => Number(row.id) === Number(editButton.dataset.editMerch));
-        if (!item) return;
-        document.getElementById('merch-item-id').value = item.id;
-        document.getElementById('merch-name').value = item.name;
-        document.getElementById('merch-description').value = item.description || '';
-        document.getElementById('merch-category').value = item.category || 'Accessories';
-        document.getElementById('merch-price').value = (Number(item.price_cents) / 100).toFixed(2);
-        document.getElementById('merch-cost-price').value = (Number(item.cost_price_cents || 0) / 100).toFixed(2);
-        document.getElementById('merch-low-stock').value = Number(item.low_stock_threshold ?? 5);
-        document.getElementById('merch-active').checked = Boolean(item.is_active);
-        document.getElementById('merch-variants').value = (item.variants || [{ variant: 'Standard', inventory: item.inventory }])
-            .map((variant) => `${variant.variant}: ${variant.inventory}`).join('\n');
-        document.getElementById('merch-cancel-edit').classList.remove('hidden');
-        document.getElementById('merch-admin-panel').open = true;
-        document.getElementById('merch-remove-image-wrap').classList.toggle('hidden', !item.image_type);
-        document.getElementById('merch-remove-image').checked = false;
-        const preview = document.getElementById('merch-image-preview');
-        if (item.image_type) {
-            preview.src = `/api/merch/${Number(item.id)}/image`;
-            preview.classList.remove('hidden');
-        } else {
-            preview.classList.add('hidden');
-        }
-        void setPosTab('inventory').catch((error) => showToast(error.message, true));
-        document.getElementById('merch-admin-panel').scrollIntoView({ behavior: 'smooth', block: 'center' });
-        document.getElementById('merch-name').focus();
-    } else if (deleteButton) {
-        if (!window.confirm('Remove this merchandise item from the store?')) return;
-        try {
-            await api(`/api/merch/${deleteButton.dataset.deleteMerch}`, { method: 'DELETE' });
-            await loadMerch();
-            showToast('Merchandise item removed.');
-        } catch (error) {
-            showToast(error.message, true);
-        }
-    }
 });
 
 document.getElementById('pos-order-filter').addEventListener('change', () => {
@@ -3385,42 +4347,6 @@ document.getElementById('pos-void-form').addEventListener('submit', async (event
         button.disabled = false;
     }
 });
-document.getElementById('pos-orders-body').addEventListener('click', async (event) => {
-    const receiptButton = event.target.closest('[data-pos-receipt]');
-    const completeButton = event.target.closest('[data-pos-complete]');
-    const voidButton = event.target.closest('[data-pos-void]');
-    if (receiptButton) {
-        const orderId = Number(receiptButton.dataset.posReceipt);
-        const order = posOrders.find((item) => Number(item.id) === orderId);
-        if (order) showPosReceipt(order);
-        else showToast('Could not find the saved purchase receipt. Refresh the order history and try again.', true);
-        return;
-    }
-    if (voidButton) {
-        const order = posOrders.find((item) => Number(item.id) === Number(voidButton.dataset.posVoid));
-        if (order) openPosVoidDialog(order);
-        else showToast('Could not find this purchase. Refresh the order history and try again.', true);
-        return;
-    }
-    if (!completeButton) return;
-    const orderId = Number(completeButton.dataset.posComplete);
-    const status = 'completed';
-    const message = 'Mark this order as picked up and completed?';
-    if (!window.confirm(message)) return;
-    try {
-        await api(`/api/pos/orders/${orderId}/fulfillment`, {
-            method: 'PATCH',
-            body: JSON.stringify({ status })
-        });
-        await loadPosOrders();
-        await loadPosAnalytics();
-        await loadMerch();
-        showToast('Order marked as completed.');
-    } catch (error) {
-        showToast(error.message, true);
-    }
-});
-
 document.getElementById('form-adjust-points').addEventListener('submit', async (event) => {
     event.preventDefault();
     if (!['executive', 'admin'].includes(currentView)) {
@@ -3668,7 +4594,7 @@ document.getElementById('task-filter-toggle').addEventListener('click', () => {
     const drawer = document.getElementById('task-filter-drawer');
     drawer.open = !drawer.open;
     document.getElementById('task-filter-toggle').setAttribute('aria-expanded', String(drawer.open));
-    if (drawer.open) document.getElementById('task-search').focus();
+    if (drawer.open) document.getElementById('task-workspace-filter').focus();
 });
 document.getElementById('task-filter-reset').addEventListener('click', () => {
     document.getElementById('task-search').value = '';
@@ -3936,8 +4862,80 @@ async function handleTaskLifecycleClick(event) {
 }
 
 eventTaskList.addEventListener('click', handleTaskLifecycleClick);
+eventTaskList.addEventListener('click', (event) => {
+    if (event.target.closest('[data-task-create-empty]')) openTaskInspector(null);
+    const addStatus = event.target.closest('[data-task-add-status]');
+    if (addStatus) {
+        event.preventDefault();
+        event.stopPropagation();
+        openTaskInspector(null);
+        const statusSelect = document.querySelector('#task-inspector-edit-form [name="workflow_status"]');
+        if (statusSelect) statusSelect.value = addStatus.dataset.taskAddStatus;
+    }
+});
 document.getElementById('task-list-view').addEventListener('click', handleTaskLifecycleClick);
 document.getElementById('task-inspector-content').addEventListener('click', handleTaskLifecycleClick);
+document.getElementById('task-inspector-content').addEventListener('click', (event) => {
+    const trigger = event.target.closest('.task-assignee-dropdown-trigger');
+    if (trigger) {
+        const picker = trigger.closest('[data-task-assignee-picker]');
+        const popover = picker.querySelector('.task-assignee-popover');
+        const open = popover.hidden;
+        popover.hidden = !open;
+        trigger.setAttribute('aria-expanded', String(open));
+        if (open) {
+            const rect = trigger.getBoundingClientRect();
+            const menuWidth = Math.min(420, window.innerWidth - 24);
+            const menuHeight = Math.min(260, window.innerHeight - 24);
+            popover.style.width = `${menuWidth}px`;
+            popover.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - menuWidth - 12))}px`;
+            popover.style.top = `${rect.bottom + 6 + menuHeight <= window.innerHeight - 12
+                ? rect.bottom + 6
+                : Math.max(12, rect.top - menuHeight - 6)}px`;
+            picker.querySelector('.task-assignee-popover-search').focus();
+        }
+        return;
+    }
+    const clear = event.target.closest('[data-assignee-clear]');
+    if (clear) {
+        const picker = clear.closest('[data-task-assignee-picker]');
+        picker.querySelectorAll('input[name="assignees"]').forEach((input) => { input.checked = false; });
+        syncTaskAssigneePicker(picker);
+        return;
+    }
+    const done = event.target.closest('[data-assignee-done]');
+    if (done) {
+        const picker = done.closest('[data-task-assignee-picker]');
+        picker.querySelector('.task-assignee-popover').hidden = true;
+        picker.querySelector('.task-assignee-dropdown-trigger').setAttribute('aria-expanded', 'false');
+    }
+});
+document.getElementById('task-inspector-content').addEventListener('input', (event) => {
+    const picker = event.target.closest('[data-task-assignee-picker]');
+    if (!picker) return;
+    if (event.target.matches('.task-assignee-popover-search')) {
+        const query = event.target.value.trim().toLowerCase();
+        picker.querySelectorAll('.task-assignee-option').forEach((option) => {
+            option.hidden = !option.textContent.toLowerCase().includes(query);
+        });
+    } else if (event.target.matches('input[name="assignees"]')) {
+        syncTaskAssigneePicker(picker);
+    }
+});
+document.addEventListener('click', (event) => {
+    if (event.target.closest('[data-task-assignee-picker]')) return;
+    document.querySelectorAll('[data-task-assignee-picker] .task-assignee-popover').forEach((popover) => {
+        popover.hidden = true;
+        popover.closest('[data-task-assignee-picker]').querySelector('.task-assignee-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+    });
+});
+document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    document.querySelectorAll('[data-task-assignee-picker] .task-assignee-popover').forEach((popover) => {
+        popover.hidden = true;
+        popover.closest('[data-task-assignee-picker]').querySelector('.task-assignee-dropdown-trigger')?.setAttribute('aria-expanded', 'false');
+    });
+});
 document.getElementById('task-status-form').addEventListener('submit', async (event) => {
     event.preventDefault();
     const reason = document.getElementById('task-status-reason').value.trim();
