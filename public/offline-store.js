@@ -1,6 +1,6 @@
 (() => {
     const DATABASE_NAME = 'ncgg-offline-data';
-    const DATABASE_VERSION = 1;
+    const DATABASE_VERSION = 2;
     let databasePromise;
 
     function openDatabase() {
@@ -14,6 +14,9 @@
                 }
                 if (!database.objectStoreNames.contains('checkins')) {
                     database.createObjectStore('checkins', { keyPath: 'id' });
+                }
+                if (!database.objectStoreNames.contains('pos_queue')) {
+                    database.createObjectStore('pos_queue', { keyPath: 'id' });
                 }
             };
             request.onsuccess = () => resolve(request.result);
@@ -96,6 +99,71 @@
         });
     }
 
+    async function listPosQueue() {
+        const database = await openDatabase();
+        return new Promise((resolve, reject) => {
+            const request = database.transaction('pos_queue').objectStore('pos_queue').getAll();
+            request.onsuccess = () => resolve(request.result.sort((a, b) => a.createdAt.localeCompare(b.createdAt)));
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function putPosQueue(entry) {
+        const database = await openDatabase();
+        return new Promise((resolve, reject) => {
+            const transaction = database.transaction('pos_queue', 'readwrite');
+            transaction.objectStore('pos_queue').put(entry);
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error || new Error('Could not save the POS queue.'));
+        });
+    }
+
+    async function removePosQueue(id) {
+        const database = await openDatabase();
+        return new Promise((resolve, reject) => {
+            const transaction = database.transaction('pos_queue', 'readwrite');
+            transaction.objectStore('pos_queue').delete(id);
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error || new Error('Could not remove the POS queue entry.'));
+        });
+    }
+
+    function openRepositoryCache(databaseName) {
+        return new Promise((resolve, reject) => {
+            const request = indexedDB.open(databaseName, 1);
+            request.onupgradeneeded = () => {
+                const database = request.result;
+                if (!database.objectStoreNames.contains('items')) database.createObjectStore('items', { keyPath: 'id' });
+            };
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
+    async function replaceRepositoryCache(databaseName, items) {
+        const database = await openRepositoryCache(databaseName);
+        return new Promise((resolve, reject) => {
+            const transaction = database.transaction('items', 'readwrite');
+            const store = transaction.objectStore('items');
+            store.clear();
+            items.forEach((item) => store.put(item));
+            transaction.oncomplete = () => resolve();
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error || new Error('Could not save repository cache.'));
+        });
+    }
+
+    async function listRepositoryCache(databaseName) {
+        const database = await openRepositoryCache(databaseName);
+        return new Promise((resolve, reject) => {
+            const request = database.transaction('items').objectStore('items').getAll();
+            request.onsuccess = () => resolve(request.result);
+            request.onerror = () => reject(request.error);
+        });
+    }
+
     window.offlineStore = {
         getSnapshot,
         saveSnapshots,
@@ -103,7 +171,11 @@
         listCheckins,
         addCheckin,
         updateCheckin,
-        removeCheckin
+        removeCheckin,
+        listPosQueue,
+        putPosQueue,
+        removePosQueue,
+        replaceRepositoryCache,
+        listRepositoryCache
     };
 })();
-
