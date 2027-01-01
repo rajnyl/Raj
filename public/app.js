@@ -40,41 +40,41 @@ function formatGuildDate(dateString) {
         day: 'numeric',
         year: 'numeric'
     });
-
-    document.getElementById('events-table-body').addEventListener('change', async (event) => {
-        const select = event.target.closest('[data-event-committee]');
-        if (!select) return;
-        if (!['executive', 'admin'].includes(currentView)) {
-            showToast('Only executives and the administrator can edit events.', true);
-            await refreshData();
-            return;
-        }
-        const workspaceId = Number(select.value);
-        if (!workspaceId) {
-            await refreshData();
-            showToast('Choose a committee for this event.', true);
-            return;
-        }
-        const reason = promptTaskChangeReason('assigning this event to a committee');
-        if (!reason) {
-            await refreshData();
-            return;
-        }
-        select.disabled = true;
-        try {
-            await api(`/api/events/${select.dataset.eventCommittee}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ workspace_id: workspaceId, reason })
-            });
-            await refreshData();
-            await loadProjectWorkspaceOptions();
-            showToast('Event committee updated.');
-        } catch (error) {
-            showToast(error.message, true);
-            await refreshData();
-        }
-    });
 }
+
+document.getElementById('events-table-body').addEventListener('change', async (event) => {
+    const select = event.target.closest('[data-event-committee]');
+    if (!select) return;
+    if (!['executive', 'admin'].includes(currentView)) {
+        showToast('Only executives and the administrator can edit events.', true);
+        await refreshData();
+        return;
+    }
+    const workspaceId = Number(select.value);
+    if (!workspaceId) {
+        await refreshData();
+        showToast('Choose a committee for this event.', true);
+        return;
+    }
+    const reason = promptTaskChangeReason('assigning this event to a committee');
+    if (!reason) {
+        await refreshData();
+        return;
+    }
+    select.disabled = true;
+    try {
+        await api(`/api/events/${select.dataset.eventCommittee}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ workspace_id: workspaceId, reason })
+        });
+        await refreshData();
+        await loadProjectWorkspaceOptions();
+        showToast('Event committee updated.');
+    } catch (error) {
+        showToast(error.message, true);
+        await refreshData();
+    }
+});
 
 let members = [];
 let events = [];
@@ -2654,7 +2654,8 @@ function getPosCartPayload() {
 
 function generatePosOrderCode() {
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    return `ORD-${date}-${crypto.randomInt(1000, 10000)}`;
+    const suffix = crypto.getRandomValues(new Uint32Array(1))[0] % 9000 + 1000;
+    return `ORD-${date}-${suffix}`;
 }
 
 function applyLocalPosStock(items, direction) {
