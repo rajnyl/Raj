@@ -346,6 +346,18 @@ async function initializeDatabase() {
             points_awarded INTEGER NOT NULL DEFAULT 1,
             PRIMARY KEY (task_id, guild_id)
         )`);
+        await pgPool.query('ALTER TABLE public.event_task_submissions ADD COLUMN IF NOT EXISTS output_link TEXT');
+        await pgPool.query('ALTER TABLE public.event_task_submissions ADD COLUMN IF NOT EXISTS submission_note TEXT');
+        await pgPool.query(`CREATE TABLE IF NOT EXISTS notifications (
+            id BIGSERIAL PRIMARY KEY,
+            recipient_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            task_id BIGINT REFERENCES event_tasks(id) ON DELETE CASCADE,
+            is_read BOOLEAN NOT NULL DEFAULT FALSE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )`);
         await pgPool.query('ALTER TABLE public.event_task_submissions ADD COLUMN IF NOT EXISTS points_awarded INTEGER NOT NULL DEFAULT 1');
         await pgPool.query(`UPDATE public.event_tasks task
             SET points_verified = TRUE,
@@ -829,6 +841,18 @@ async function initializeDatabase() {
             submitted_at DATETIME,
             points_awarded INTEGER NOT NULL DEFAULT 1,
             PRIMARY KEY (task_id, guild_id)
+        )`);
+        await ensureColumn('event_task_submissions', 'output_link', 'TEXT');
+        await ensureColumn('event_task_submissions', 'submission_note', 'TEXT');
+        await dbRun(`CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            recipient_id TEXT NOT NULL,
+            type TEXT NOT NULL,
+            title TEXT NOT NULL,
+            message TEXT NOT NULL,
+            task_id INTEGER REFERENCES event_tasks(id) ON DELETE CASCADE,
+            is_read INTEGER NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         )`);
         await ensureColumn('event_task_submissions', 'points_awarded', 'INTEGER NOT NULL DEFAULT 1');
         await dbRun(`UPDATE event_tasks
@@ -3129,7 +3153,17 @@ app.post('/api/announcements', requireStaff, requireRoles('officer', 'executive'
 });
 
 const taskStaffRoles = ['officer', 'executive', 'admin'];
-const attachmentTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/gif', 'image/webp']);
+const attachmentTypes = new Set([
+    'application/pdf',
+    'application/msword',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'application/zip',
+    'application/x-zip-compressed',
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp'
+]);
 const taskWorkflowStatuses = new Set(['todo', 'in_progress', 'review', 'done', 'stuck']);
 const taskWorkflowPriorities = new Set(['low', 'medium', 'high', 'urgent']);
 
@@ -3856,11 +3890,79 @@ app.post('/api/tasks/:id/verify', requireStaff, requireRoles('executive', 'admin
             );
             return { already_verified: false, awarded: assignees.length * 2 };
         });
+
         return res.json({ success: true, ...result });
     } catch (error) {
         if (error.status === 404 || error.status === 409) return res.status(error.status).json({ error: error.message });
         console.error('Could not verify event task:', error.message);
         return res.status(500).json({ error: 'Could not verify this task.' });
+    }
+});
+
+app.post('/api/tasks/:id/submit-review', requireStaff, requireRoles(...taskStaffRoles), async (req, res) => {
+    const taskId = Number(req.params.id);
+    const outputLink = typeof req.body?.output_link === 'string' ? req.body.output_link.trim() : '';
+    const submissionNote = typeof req.body?.submission_note === 'string' ? req.body.submission_note.trim() : '';
+    if (!Number.isInteger(taskId) || taskId < 1 || submissionNote.length > 2000) {
+        return res.status(400).json({ error: 'Provide a valid task and submission note.' });
+    }
+    if (outputLink && !/^https?:\/\//i.test(outputLink)) {
+        return res.status(400).json({ error: 'Enter a valid external output link.' });
+    }
+    try {
+        const task = await dbGet('SELECT id, title, workflow_status FROM event_tasks WHERE id = ?', [taskId]);
+        if (!task) return res.status(404).json({ error: 'Task not found.' });
+        const attachmentCount = await dbGet('SELECT COUNT(*) AS count FROM event_task_attachments WHERE task_id = ?', [taskId]);
+        if (!outputLink && Number(attachmentCount?.count || 0) < 1) {
+            return res.status(400).json({ error: 'Attach a work output or provide an external output link.' });
+        }
+        const submittedAt = new Date().toISOString();
+        await withWriteTransaction(async () => {
+            await dbRun(`INSERT INTO event_task_submissions
+                (task_id, guild_id, submitted_at, points_awarded, output_link, submission_note)
+                VALUES (?, ?, ?, 0, ?, ?)
+                ON CONFLICT (task_id, guild_id) DO UPDATE SET
+                    submitted_at = EXCLUDED.submitted_at,
+                    points_awarded = 0,
+                    output_link = EXCLUDED.output_link,
+                    submission_note = EXCLUDED.submission_note`,
+                [taskId, req.staff.custom_id, submittedAt, outputLink || null, submissionNote]);
+            await dbRun(`UPDATE event_tasks SET workflow_status = 'review', status = 'Open',
+                updated_at = CURRENT_TIMESTAMP WHERE id = ?`, [taskId]);
+            const recipients = await dbAll(`SELECT custom_id, name FROM members
+                WHERE LOWER(role) IN ('admin', 'executive') AND custom_id IS NOT NULL`);
+            for (const recipient of recipients) {
+                await dbRun(`INSERT INTO notifications
+                    (recipient_id, type, title, message, task_id, is_read)
+                    VALUES (?, 'task_review_request', ?, ?, ?, FALSE)`,
+                    [recipient.custom_id, `Task ready for review: ${task.title}`,
+                        `${req.staff.name} submitted '${task.title}' for review.`, taskId]);
+            }
+            await dbRun(`INSERT INTO event_task_audit_logs
+                (task_id, task_title, action, actor_id, actor_name, actor_role, reason, changes_json)
+                VALUES (?, ?, 'updated', ?, ?, ?, 'Submitted task for review.', ?)`,
+                [taskId, task.title, req.staff.custom_id, req.staff.name, req.staff.role,
+                    JSON.stringify([{ field: 'workflow_status', before: task.workflow_status || 'todo', after: 'review' }])]);
+            await dbRun(`INSERT INTO event_task_comments
+                (task_id, author_name, body) VALUES (?, ?, ?)`,
+                [taskId, req.staff.name, `Submitted for review${outputLink ? ` · ${outputLink}` : ''}${submissionNote ? `\n${submissionNote}` : ''}`]);
+        });
+        return res.json({ success: true, status: 'review', submitted_at: submittedAt });
+    } catch (error) {
+        console.error('Could not submit task for review:', error.message);
+        return res.status(500).json({ error: 'Could not submit the task for review.' });
+    }
+});
+
+app.get('/api/notifications', requireStaff, async (req, res) => {
+    try {
+        const notifications = await dbAll(`SELECT id, recipient_id, type, title, message, task_id, is_read, created_at
+            FROM notifications WHERE UPPER(recipient_id) = UPPER(?) ORDER BY created_at DESC, id DESC LIMIT 50`,
+            [req.staff.custom_id]);
+        return res.json(notifications);
+    } catch (error) {
+        console.error('Could not load notifications:', error.message);
+        return res.status(500).json({ error: 'Could not load notifications.' });
     }
 });
 
